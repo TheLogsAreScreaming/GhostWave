@@ -48,6 +48,12 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="meshcore"/>
+            </intent-filter>
             <!-- Long-press shortcuts: SOS, Check in, Chats. They only open the app there. -->
             <meta-data
                 android:name="android.app.shortcuts"
