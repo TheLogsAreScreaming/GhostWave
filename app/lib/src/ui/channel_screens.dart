@@ -25,6 +25,24 @@ import 'widgets.dart';
 /// Channel text limit if the node has not said (`NodeInfo.max_channel_text_bytes`).
 const int kDefaultMaxChannelTextBytes = 86;
 
+/// Removes relay-duplicate channel messages: same sender + same text within [window].
+List<ChannelMessage> _dedup(
+  List<ChannelMessage> msgs, {
+  Duration window = const Duration(seconds: 30),
+}) {
+  if (msgs.length <= 1) return msgs;
+  final result = <ChannelMessage>[];
+  final lastSeen = <String, DateTime>{};
+  for (final m in msgs) {
+    final key = '${m.src}:\u0000${m.text}';
+    final prev = lastSeen[key];
+    lastSeen[key] = m.at;
+    if (prev != null && m.at.difference(prev).abs() <= window) continue;
+    result.add(m);
+  }
+  return result;
+}
+
 /// The Channels tab of Chats: joined group channels with their last message.
 class ChannelsList extends ConsumerWidget {
   /// Creates the list.
@@ -407,7 +425,7 @@ class _ChannelChatScreenState extends ConsumerState<ChannelChatScreen> with Thre
       if (n > 0) ref.read(meshProvider.notifier).markChannelRead(widget.channel);
     });
     final online = ref.watch(sessionProvider) != null;
-    final msgs = mesh.channelMessages[widget.channel] ?? const <ChannelMessage>[];
+    final msgs = _dedup(mesh.channelMessages[widget.channel] ?? const <ChannelMessage>[]);
     final joined = mesh.channels.containsKey(widget.channel);
     final bytes = utf8Length(_composed(_text.text.trim()));
     final max = _max;
