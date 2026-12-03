@@ -27,6 +27,7 @@ const List<String> kBackupPrefKeys = [
   'walkthrough_done',
   'tile_url',
   'tile_attribution',
+  ChannelNotifNotifier.key,
 ];
 
 /// The validated contents of a backup.

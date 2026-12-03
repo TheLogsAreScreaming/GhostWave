@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ghostwave_app/src/app/mesh_alerts.dart';
 import 'package:ghostwave_app/src/app/mesh_controller.dart';
 import 'package:ghostwave_app/src/app/notification_actions.dart';
+import 'package:ghostwave_app/src/app/preferences.dart';
 import 'package:ghostwave_app/src/app/providers.dart';
 import 'package:ghostwave_app/src/data/mesh_store.dart';
 import 'package:ghostwave_app/src/data/message_refs.dart';
@@ -190,6 +191,58 @@ void main() {
       await settle();
       expect(mesh().channelUnread['crew'], 0);
       expect(alerts.shown, hasLength(1));
+    });
+
+    void said(ChannelNode n, int msgId, String text, {int src = bob}) => n.node.last.send(
+      pb.FromRadio(
+        channelMessage: pb.ChannelMessage(channel: 'crew', src: src, msgId: msgId, text: utf8.encode(text)),
+      ),
+    );
+
+    test('a muted channel stays quiet but still counts unread', () async {
+      final n = await connect();
+      c.read(channelNotifProvider.notifier).set('crew', ChannelNotifMode.muted);
+      c.read(appForegroundProvider.notifier).set(foreground: false);
+      said(n, 1, 'rope?');
+      await settle();
+      expect(alerts.shown, isEmpty);
+      expect(mesh().channelUnread['crew'], 1);
+      expect(mesh().channelMessages['crew']!.single.text, 'rope?');
+    });
+
+    test('mentions only: notifies for my name or a reply to me, nothing else', () async {
+      final n = await connect();
+      c.read(channelNotifProvider.notifier).set('crew', ChannelNotifMode.mentions);
+      await ctl().sendChannelText('crew', 'who has a rope?');
+      await settle();
+      final mine = mesh().channelMessages['crew']!.single;
+      expect(mine.outgoing, isTrue);
+      c.read(appForegroundProvider.notifier).set(foreground: false);
+      said(n, 1, 'weather looks fine');
+      said(n, 2, '@n1 meet at the trailhead');
+      said(n, 3, encodeReply(messageRef(me, mine.msgId)!, 'I do'));
+      said(n, 4, encodeReply(messageRef(bob, 1)!, 'agreed'));
+      await settle();
+      expect(alerts.shown, hasLength(2));
+      expect(alerts.shown.first, contains('meet at the trailhead'));
+      expect(alerts.shown.last, contains('I do'));
+    });
+
+    test('the mode is saved and back to all removes it', () async {
+      c.read(channelNotifProvider.notifier).set('crew', ChannelNotifMode.muted);
+      expect(prefs.getString(ChannelNotifNotifier.key), contains('muted'));
+      c.dispose();
+      await make(saved: {ChannelNotifNotifier.key: prefs.getString(ChannelNotifNotifier.key)!});
+      expect(c.read(channelNotifProvider)['crew'], ChannelNotifMode.muted);
+      c.read(channelNotifProvider.notifier).set('crew', ChannelNotifMode.all);
+      expect(c.read(channelNotifProvider), isEmpty);
+      expect(prefs.getString(ChannelNotifNotifier.key), '{}');
+    });
+
+    test('a damaged saved value falls back to all', () async {
+      c.dispose();
+      await make(saved: {ChannelNotifNotifier.key: 'not json'});
+      expect(c.read(channelNotifProvider), isEmpty);
     });
 
     test('a channel reply that does not fit is refused, not cut', () async {
