@@ -9,6 +9,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../data/mentions.dart';
 import '../data/mesh_store.dart';
 import '../data/message_refs.dart';
 import '../data/message_split.dart';
@@ -27,6 +28,7 @@ import '../link/session.dart';
 import 'mesh_alerts.dart';
 import 'node_hygiene.dart';
 import 'notification_actions.dart';
+import 'preferences.dart';
 import 'providers.dart';
 
 /// Largest SOS text the node keeps, in UTF-8 bytes.
@@ -792,7 +794,10 @@ class MeshController extends Notifier<MeshState> {
     );
     _takeWaypoint(msg.text, c.src, channel: c.channel);
     _save();
-    if (!reaction && !ref.read(appForegroundProvider) && !ref.read(ignoredNodesProvider).contains(c.src)) {
+    if (!reaction &&
+        !ref.read(appForegroundProvider) &&
+        !ref.read(ignoredNodesProvider).contains(c.src) &&
+        _channelMayNotify(c.channel, msg.text, thread)) {
       unawaited(
         ref
             .read(meshAlertsProvider)
@@ -805,6 +810,28 @@ class MeshController extends Notifier<MeshState> {
             )
             .catchError((Object _) {}),
       );
+    }
+  }
+
+  /// Whether a message in [channel] passes that channel's notification mode.
+  bool _channelMayNotify(String channel, String text, List<ChannelMessage> thread) {
+    switch (ref.read(channelNotifProvider.notifier).modeOf(channel)) {
+      case ChannelNotifMode.all:
+        return true;
+      case ChannelNotifMode.muted:
+        return false;
+      case ChannelNotifMode.mentions:
+        final own = state.nodeId;
+        final s = _link.state;
+        return mentionsMe(
+          text,
+          ownName: s is LinkUp ? decodeLenient(s.info.name) : '',
+          ownRefs: {
+            if (own != null)
+              for (final m in thread)
+                if (m.outgoing) ?messageRef(own, m.msgId),
+          },
+        );
     }
   }
 
