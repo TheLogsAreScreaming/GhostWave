@@ -12,6 +12,7 @@ import 'package:ghostwave_app/src/app/home_surfaces.dart';
 import 'package:ghostwave_app/src/app/mesh_controller.dart';
 import 'package:ghostwave_app/src/app/providers.dart';
 import 'package:ghostwave_app/src/data/models.dart';
+import 'package:ghostwave_app/src/link/contact_card.dart';
 import 'package:ghostwave_app/src/ui/privacy_screen.dart';
 import 'package:ghostwave_app/src/ui/theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -20,10 +21,14 @@ import 'link/fake_node.dart';
 
 class FakeSurfaces implements HomeSurfacesPlatform {
   final StreamController<LaunchAction> launches = StreamController<LaunchAction>.broadcast();
+  final StreamController<String> cards = StreamController<String>.broadcast();
   final List<WidgetText> shown = <WidgetText>[];
 
   @override
   Stream<LaunchAction> get actions => launches.stream;
+
+  @override
+  Stream<String> get cardLinks => cards.stream;
 
   @override
   Future<void> showOnWidget(WidgetText text) async => shown.add(text);
@@ -81,6 +86,38 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Trip & check-ins'), findsNothing, reason: 'the trip page was closed');
     expect(find.text('Chats'), findsWidgets);
+  });
+
+  test('only ghostwave card links of a sane length are taken', () {
+    expect(cardLinkOf('card:ghostwave:1a2b3c4d:${'0' * 64}'), 'ghostwave:1a2b3c4d:${'0' * 64}');
+    expect(cardLinkOf('card:GhostWave-CH:crew:${'0' * 64}'), 'GhostWave-CH:crew:${'0' * 64}');
+    expect(cardLinkOf('card:https://example.com'), isNull);
+    expect(cardLinkOf('card:ghostwave:${'a' * 600}'), isNull);
+    expect(cardLinkOf('card:'), isNull);
+    expect(cardLinkOf('sos'), isNull);
+    expect(cardLinkOf(null), isNull);
+  });
+
+  testWidgets('a tapped card link asks before adding or joining', (tester) async {
+    final s = await _pumpApp(tester);
+    final contact = ContactCard(nodeId: 0x0A0B0C0D, ed25519Pub: Uint8List.fromList(List.filled(32, 9)), name: 'Trail');
+    s.cards.add(contact.encode());
+    await tester.pumpAndSettle();
+    expect(find.text('Add contact?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.text('Add contact or channel'), findsOneWidget, reason: 'nothing added; the screen stays');
+
+    final channel = ChannelCard(name: 'crew', psk: Uint8List.fromList(List.filled(32, 3)));
+    s.cards.add(channel.encode());
+    await tester.pumpAndSettle();
+    expect(find.text('Join #crew?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    s.cards.add('ghostwave:not-a-card');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Not a GhostWave'), findsOneWidget, reason: 'a bad link only shows an error');
   });
 
   testWidgets('Privacy & data: delete chat history asks first and keeps contacts', (tester) async {
