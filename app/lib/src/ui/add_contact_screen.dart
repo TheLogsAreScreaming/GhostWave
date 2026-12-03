@@ -16,10 +16,13 @@ import 'theme.dart';
 /// the card text. Contact cards and channel cards are both accepted.
 class AddContactScreen extends ConsumerStatefulWidget {
   /// Creates the screen. [channelsFirst] words it for joining a channel.
-  const AddContactScreen({this.channelsFirst = false, super.key});
+  const AddContactScreen({this.channelsFirst = false, this.initialCard, super.key});
 
   /// Opened from "Join a channel".
   final bool channelsFirst;
+
+  /// A card link tapped in another app: its confirmation opens straight away.
+  final String? initialCard;
 
   @override
   ConsumerState<AddContactScreen> createState() => _AddContactScreenState();
@@ -31,6 +34,17 @@ class _AddContactScreenState extends ConsumerState<AddContactScreen> {
   bool _busy = false;
   String? _pasteError;
   String? _lastRefused;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initialCard case final link?) {
+      _paste.text = link;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _onPasteSubmit();
+      });
+    }
+  }
 
   @override
   void dispose() {

@@ -53,6 +53,23 @@
                 android:name="android.app.shortcuts"
                 android:resource="@xml/shortcuts" />
         </activity>
+        <!-- Contact and channel card links tapped in other apps. They open the
+             Add or Join confirmation; nothing is added without the user's OK. -->
+        <activity
+            android:name=".CardLinkActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="ghostwave"/>
+                <data android:scheme="ghostwave-ch"/>
+            </intent-filter>
+        </activity>
         <!-- Home-screen widget. The app pushes its text; it never polls. -->
         <receiver
             android:name=".StatusWidget"

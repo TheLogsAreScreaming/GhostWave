@@ -64,6 +64,25 @@ object HomeSurfaces {
         return data.lastPathSegment?.takeIf { it in ACTIONS }
     }
 
+    /** Longest card link taken from outside; real cards are far shorter. */
+    private const val MAX_CARD_LINK = 512
+
+    /**
+     * A contact or channel card link (`ghostwave:<id>:<key>[:name]` or
+     * `ghostwave-ch:<name>:<key>`) tapped in another app, as `card:<link>`.
+     * Dart only shows its Add or Join confirmation; nothing is added unasked.
+     */
+    fun cardOf(intent: Intent?): String? {
+        if (intent?.action != Intent.ACTION_VIEW) return null
+        val data = intent.data ?: return null
+        val card = (data.scheme == "ghostwave" && data.isOpaque) || data.scheme == "ghostwave-ch"
+        val link = data.toString()
+        return if (card && link.length <= MAX_CARD_LINK) "card:$link" else null
+    }
+
+    /** What an opening intent asks for: a launch action or a card. */
+    fun requestOf(intent: Intent?): String? = actionOf(intent) ?: cardOf(intent)
+
     /** Remembers [action] and tells Dart to come and take it. */
     fun deliver(action: String) {
         synchronized(this) { pending = action }
