@@ -2,6 +2,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -302,3 +303,68 @@ class OpenChatNotifier extends Notifier<OpenChat?> {
 
 /// What shows in the two-pane Chats layout.
 final openChatProvider = NotifierProvider<OpenChatNotifier, OpenChat?>(OpenChatNotifier.new);
+
+/// Notification mode for a channel.
+enum ChannelNotifMode {
+  /// Every new message fires a notification.
+  all,
+
+  /// Only messages that mention the user notify (reserved for future implementation).
+  mentions,
+
+  /// No notifications from this channel.
+  muted,
+}
+
+extension ChannelNotifModeLabels on ChannelNotifMode {
+  String get label => switch (this) {
+    ChannelNotifMode.all => 'All messages',
+    ChannelNotifMode.mentions => 'Mentions only',
+    ChannelNotifMode.muted => 'Muted',
+  };
+
+  String get detail => switch (this) {
+    ChannelNotifMode.all => 'Notify for every new message',
+    ChannelNotifMode.mentions => 'Notify when your name appears (coming soon)',
+    ChannelNotifMode.muted => 'No notifications from this channel',
+  };
+}
+
+/// Per-channel notification mode; persisted as JSON in SharedPreferences.
+class ChannelNotifNotifier extends Notifier<Map<String, ChannelNotifMode>> {
+  static const _key = 'channel_notif_modes';
+
+  @override
+  Map<String, ChannelNotifMode> build() {
+    final raw = ref.watch(sharedPrefsProvider).getString(_key);
+    if (raw == null) return const {};
+    try {
+      return {
+        for (final e in (jsonDecode(raw) as Map<String, dynamic>).entries)
+          e.key: ChannelNotifMode.values.firstWhere(
+            (m) => m.name == e.value as String,
+            orElse: () => ChannelNotifMode.all,
+          ),
+      };
+    } on Object {
+      return const {};
+    }
+  }
+
+  /// Returns the mode for [channel] (defaults to [ChannelNotifMode.all]).
+  ChannelNotifMode get(String channel) => state[channel] ?? ChannelNotifMode.all;
+
+  /// Saves the notification mode for [channel].
+  void set(String channel, ChannelNotifMode mode) {
+    final next = {...state, channel: mode};
+    state = next;
+    unawaited(ref.read(sharedPrefsProvider).setString(
+      _key,
+      jsonEncode({for (final e in next.entries) e.key: e.value.name}),
+    ));
+  }
+}
+
+/// Per-channel notification modes.
+final channelNotifProvider =
+    NotifierProvider<ChannelNotifNotifier, Map<String, ChannelNotifMode>>(ChannelNotifNotifier.new);

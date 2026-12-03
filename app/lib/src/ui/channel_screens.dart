@@ -93,6 +93,8 @@ class ChannelsList extends ConsumerWidget {
                     mainAxisAlignment: MainAxisAlignment.center,
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
+                      if (ref.watch(channelNotifProvider.select((modes) => modes[name] == ChannelNotifMode.muted)))
+                        const Icon(Icons.notifications_off_outlined, size: 14, color: GwColors.mutedText),
                       if (m != null) Text(clockTime(m.at), style: text.labelSmall?.copyWith(color: GwColors.mutedText)),
                       if (unread > 0) ...[
                         const SizedBox(height: GwSpace.xs),
@@ -382,6 +384,8 @@ class _ChannelChatScreenState extends ConsumerState<ChannelChatScreen> with Thre
         } on Object catch (e) {
           if (mounted) showSnack(context, '$e');
         }
+      case 'notif':
+        await _pickNotifMode();
     }
   }
 
@@ -398,6 +402,33 @@ class _ChannelChatScreenState extends ConsumerState<ChannelChatScreen> with Thre
       ),
     );
     return ok ?? false;
+  }
+
+  Future<void> _pickNotifMode() async {
+    final current = ref.read(channelNotifProvider.notifier).get(widget.channel);
+    final mode = await showModalBottomSheet<ChannelNotifMode>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => ListView(
+        shrinkWrap: true,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(GwSpace.lg, GwSpace.md, GwSpace.lg, GwSpace.sm),
+            child: Text('Notifications for #${widget.channel}', style: Theme.of(ctx).textTheme.titleMedium),
+          ),
+          for (final m in ChannelNotifMode.values)
+            RadioListTile<ChannelNotifMode>(
+              title: Text(m.label),
+              subtitle: Text(m.detail),
+              value: m,
+              groupValue: current,
+              onChanged: (v) => Navigator.pop(ctx, v),
+            ),
+          const SizedBox(height: GwSpace.md),
+        ],
+      ),
+    );
+    if (mode != null) ref.read(channelNotifProvider.notifier).set(widget.channel, mode);
   }
 
   @override
@@ -439,6 +470,7 @@ class _ChannelChatScreenState extends ConsumerState<ChannelChatScreen> with Thre
             itemBuilder: (_) => const [
               PopupMenuItem(value: 'share', child: Text('Share (QR code)')),
               PopupMenuItem(value: 'export', child: Text('Export chat')),
+              PopupMenuItem(value: 'notif', child: Text('Notifications')),
               PopupMenuItem(value: 'clear', child: Text('Clear history')),
               PopupMenuItem(value: 'leave', child: Text('Leave channel')),
             ],
