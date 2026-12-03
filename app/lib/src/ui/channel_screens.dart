@@ -12,6 +12,7 @@ import '../data/chat_export.dart';
 import '../data/message_refs.dart';
 import '../data/models.dart';
 import '../link/contact_card.dart';
+import '../link/geo.dart';
 import '../link/session.dart';
 import 'chat_export_sheet.dart';
 import 'connection_strip.dart';
@@ -495,6 +496,7 @@ class _ChannelChatScreenState extends ConsumerState<ChannelChatScreen> with Thre
                         rssiDbm: m.rssiDbm,
                         onRetry: m.outgoing && m.state == MsgState.failed ? () => unawaited(ctl.retryChannel(m)) : null,
                         onDelete: () => ctl.deleteChannelMessage(m),
+                        onCoordTap: (lat, lon) => ref.read(mapFocusProvider.notifier).show(LatLon(lat, lon), 'From channel'),
                       );
                     },
                   ),

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../app/mesh_controller.dart';
+import '../app/preferences.dart';
 import '../app/providers.dart';
 import '../data/chat_export.dart';
 import '../data/message_groups.dart';
@@ -12,6 +13,7 @@ import '../data/message_refs.dart';
 import '../data/message_split.dart';
 import '../data/models.dart';
 import '../link/contact_card.dart';
+import '../link/geo.dart';
 import '../gen/ghostwave.pb.dart' as pb;
 import '../link/session.dart';
 import 'chat_export_sheet.dart';
@@ -390,6 +392,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with ThreadJumper {
                                 ? () => unawaited(cancelHeldDm(context, ctl, m))
                                 : null,
                             onDelete: () => ctl.deleteMessage(m),
+                            onCoordTap: (lat, lon) => ref.read(mapFocusProvider.notifier).show(LatLon(lat, lon), 'From message'),
                           ),
                           LongMessageItem() => MessageBubble(
                             key: keyFor(row),
@@ -428,6 +431,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with ThreadJumper {
                                 ctl.deleteMessage(p);
                               }
                             },
+                            onCoordTap: (lat, lon) => ref.read(mapFocusProvider.notifier).show(LatLon(lat, lon), 'From message'),
                           ),
                         };
                         if (previous != null && DateUtils.isSameDay(day, previous)) return bubble;

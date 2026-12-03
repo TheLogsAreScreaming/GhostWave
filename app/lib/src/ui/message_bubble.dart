@@ -54,6 +54,7 @@ class MessageBubble extends StatelessWidget {
     required this.onDelete,
     this.onRetry,
     this.onCancel,
+    this.onCoordTap,
     this.sender,
     this.replayed = false,
     this.error,
@@ -133,6 +134,9 @@ class MessageBubble extends StatelessWidget {
 
   /// Removes it from the history.
   final VoidCallback onDelete;
+
+  /// Called when the user taps a GPS coordinate in the text; null disables detection.
+  final void Function(double lat, double lon)? onCoordTap;
 
   Future<void> _menu(BuildContext context) async {
     final failed = state == MsgState.failed && onRetry != null;
@@ -313,7 +317,7 @@ class MessageBubble extends StatelessWidget {
                     ),
                   ),
                 if (quote case final q?) _Quote(quote: q, meta: meta),
-                Align(alignment: Alignment.centerLeft, child: Text(text)),
+                Align(alignment: Alignment.centerLeft, child: _CoordText(text: text, onCoordTap: onCoordTap)),
                 if (isSarnegMessage(text))
                   Align(
                     alignment: Alignment.centerLeft,
@@ -588,5 +592,54 @@ class _SwipeToReplyState extends State<_SwipeToReply> {
         ],
       ),
     );
+  }
+}
+
+/// Renders [text] with any embedded GPS coordinates (`lat, lon` with four or
+/// more decimal places) as tappable underlined links.
+class _CoordText extends StatelessWidget {
+  const _CoordText({required this.text, required this.onCoordTap});
+
+  final String text;
+  final void Function(double lat, double lon)? onCoordTap;
+
+  static final _re = RegExp(r'(-?\d{1,3}\.\d{4,})\s*,\s*(-?\d{1,3}\.\d{4,})');
+
+  @override
+  Widget build(BuildContext context) {
+    final onTap = onCoordTap;
+    if (onTap == null) return Text(text);
+    final coords = [
+      for (final m in _re.allMatches(text))
+        if (double.tryParse(m.group(1)!) case final lat? when lat >= -90 && lat <= 90)
+          if (double.tryParse(m.group(2)!) case final lon? when lon >= -180 && lon <= 180)
+            (m: m, lat: lat, lon: lon),
+    ];
+    if (coords.isEmpty) return Text(text);
+    final spans = <InlineSpan>[];
+    var cursor = 0;
+    for (final (:m, :lat, :lon) in coords) {
+      if (m.start > cursor) spans.add(TextSpan(text: text.substring(cursor, m.start)));
+      spans.add(WidgetSpan(
+        alignment: PlaceholderAlignment.baseline,
+        baseline: TextBaseline.alphabetic,
+        child: GestureDetector(
+          onTap: () => onTap(lat, lon),
+          child: Text.rich(
+            TextSpan(
+              text: m.group(0),
+              style: TextStyle(
+                color: GwColors.accent,
+                decoration: TextDecoration.underline,
+                decorationColor: GwColors.accent,
+              ),
+            ),
+          ),
+        ),
+      ));
+      cursor = m.end;
+    }
+    if (cursor < text.length) spans.add(TextSpan(text: text.substring(cursor)));
+    return Text.rich(TextSpan(children: spans));
   }
 }
