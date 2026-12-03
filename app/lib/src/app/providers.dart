@@ -11,7 +11,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../gen/ghostwave.pb.dart' as pb;
 import 'ble_radio.dart';
+import 'usb_radio.dart';
 import '../link/ble.dart';
+import '../link/usb.dart';
 import '../link/contact_card.dart';
 import '../link/node_link.dart';
 import '../link/session.dart';
@@ -242,6 +244,9 @@ final recentNodesProvider = NotifierProvider<RecentNodesNotifier, List<RecentNod
 /// The phone's Bluetooth; tests override it.
 final bleRadioProvider = Provider<BleRadio>((ref) => const UniversalBleRadio());
 
+/// The phone's USB serial; tests override it.
+final usbSerialProvider = Provider<UsbRadio>((ref) => platformUsbRadio());
+
 /// Saved node address (`host:port`, or `ble:<id>|<name>`), remembered between launches.
 class NodeAddressNotifier extends Notifier<String?> {
   static const _key = 'node_address';
@@ -262,6 +267,8 @@ class NodeAddressNotifier extends Notifier<String?> {
   Transport? _transportFor(String address) {
     final ble = BleNodeRef.tryParse(address);
     if (ble != null) return BleTransport(ble, ref.read(bleRadioProvider));
+    final usb = UsbNodeRef.tryParse(address);
+    if (usb != null) return UsbTransport(usb, ref.read(usbSerialProvider));
     final tcp = TcpAddress.tryParse(address);
     return tcp == null ? null : ref.read(transportFactoryProvider)(tcp);
   }
