@@ -535,6 +535,11 @@ class _ChannelChatScreenState extends ConsumerState<ChannelChatScreen> with Thre
                         error: m.error,
                         receipts: false,
                         rssiDbm: m.rssiDbm,
+                        onShowOnMap: (p) {
+                          final who = m.outgoing ? 'You wrote' : 'From ${mesh.nameOf(m.src)}';
+                          this.ref.read(mapFocusProvider.notifier).show(p, '$who in #${widget.channel}');
+                          Navigator.of(context).popUntil((r) => r.isFirst);
+                        },
                         onRetry: m.outgoing && m.state == MsgState.failed ? () => unawaited(ctl.retryChannel(m)) : null,
                         onDelete: () => ctl.deleteChannelMessage(m),
                       );

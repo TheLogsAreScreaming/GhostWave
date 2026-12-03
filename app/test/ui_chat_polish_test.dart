@@ -56,6 +56,40 @@ void main() {
     expect(find.text('2 of 3 delivered'), findsOneWidget);
   });
 
+  testWidgets('a position in the text gets a Show on map button and menu entry', (tester) async {
+    final at = DateTime(2026, 11, 12, 9, 30);
+    final shown = <(double, double)>[];
+    MessageBubble make(String text, {bool map = true}) => MessageBubble(
+      outgoing: false,
+      text: text,
+      at: at,
+      state: MsgState.delivered,
+      onDelete: () {},
+      onShowOnMap: map ? (p) => shown.add((p.lat, p.lon)) : null,
+    );
+
+    await bubble(tester, make('meet at 46.8721,-113.9940 at noon'));
+    expect(find.text('Show on map'), findsOneWidget);
+    expect(tester.getSize(find.widgetWithText(TextButton, 'Show on map')).height, greaterThanOrEqualTo(48));
+    await tester.tap(find.text('Show on map'));
+    expect(shown, [(46.8721, -113.994)]);
+
+    await tester.longPress(find.textContaining('meet at'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ListTile, 'Show on map'));
+    await tester.pumpAndSettle();
+    expect(shown, hasLength(2));
+
+    await bubble(tester, make('a 1.111,2.222 or b 3.333,4.444'));
+    expect(find.text('Show 1.1110, 2.2220 on map'), findsOneWidget);
+    expect(find.text('Show 3.3330, 4.4440 on map'), findsOneWidget);
+
+    await bubble(tester, make('no place, version 1.2.3'));
+    expect(find.textContaining('on map'), findsNothing);
+    await bubble(tester, make('46.8721,-113.9940', map: false));
+    expect(find.textContaining('on map'), findsNothing);
+  });
+
   testWidgets('a chat at 200% text on a small phone, keyboard open, offline', (tester) async {
     tester.view.physicalSize = const Size(360, 780);
     tester.view.devicePixelRatio = 1;
