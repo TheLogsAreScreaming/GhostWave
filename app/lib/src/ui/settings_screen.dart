@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
+import '../app/battery_saver.dart';
 import '../app/local_alerts.dart';
 import '../app/trip_controller.dart';
 import '../app/field_reports_controller.dart';
@@ -149,6 +150,23 @@ class SettingsScreen extends ConsumerWidget {
                 ),
               ),
             ],
+            const _Header('Battery'),
+            Consumer(
+              builder: (context, ref, _) => SwitchListTile(
+                secondary: const Icon(Icons.battery_saver_outlined),
+                title: const Text('Battery saver'),
+                subtitle: const Text(
+                  'For long days out. This phone sends its position to your radio less often (every 5 minutes '
+                  'and 250 m instead of 30 seconds and 50 m). Your radio turns its screen off after 30 seconds '
+                  'and its lights off. Messages and SOS work as usual.',
+                ),
+                value: ref.watch(batterySaverProvider),
+                onChanged: (on) async {
+                  final r = await ref.read(batterySaverProvider.notifier).set(on: on);
+                  if (context.mounted) showSnack(context, batterySaverMessage(r, on: on));
+                },
+              ),
+            ),
             const _Header('Alerts'),
             Consumer(
               builder: (context, ref, _) {

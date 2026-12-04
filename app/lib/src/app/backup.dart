@@ -13,6 +13,7 @@ import '../data/backup_codec.dart';
 import '../data/mesh_store.dart';
 import 'location_share.dart';
 import 'mesh_controller.dart';
+import 'battery_saver.dart';
 import 'preferences.dart';
 import 'providers.dart';
 import 'radios.dart';
@@ -28,6 +29,7 @@ const List<String> kBackupPrefKeys = [
   'tile_url',
   'tile_attribution',
   ChannelNotifNotifier.key,
+  BatterySaverController.key,
 ];
 
 /// The validated contents of a backup.

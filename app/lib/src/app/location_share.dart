@@ -8,6 +8,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 
+import 'battery_saver.dart';
 import '../gen/ghostwave.pb.dart' as pb;
 import '../link/geo.dart';
 import '../link/node_link.dart';
@@ -210,7 +211,19 @@ class LocationShareController extends Notifier<LocationShareState> {
   /// Fixes are requested at this movement granularity, metres.
   static const distanceFilterM = 50;
 
-  final PositionThrottle _throttle = PositionThrottle();
+  /// The same while battery saver is on: fewer GPS wake-ups.
+  static const saverDistanceFilterM = 250;
+
+  /// The shortest time between two sends while battery saver is on.
+  static const saverMinInterval = Duration(minutes: 5);
+
+  PositionThrottle _throttle = PositionThrottle();
+
+  bool get _saving => ref.read(batterySaverProvider);
+
+  PositionThrottle _throttleFor({required bool saving}) => saving
+      ? PositionThrottle(minInterval: saverMinInterval, minDistanceM: saverDistanceFilterM.toDouble())
+      : PositionThrottle();
   StreamSubscription<LatLon>? _sub;
   Timer? _pending;
   LatLon? _latest;
@@ -221,6 +234,13 @@ class LocationShareController extends Notifier<LocationShareState> {
   LocationShareState build() {
     ref.onDispose(_stop);
     ref.listen(appForegroundProvider, (_, _) => _reconcile());
+    _throttle = _throttleFor(saving: _saving);
+    // the saver changes how often fixes are asked for and sent: start over with its rate
+    ref.listen(batterySaverProvider, (_, saving) {
+      _throttle = _throttleFor(saving: saving);
+      _stop();
+      unawaited(_reconcile());
+    });
     // Straight from the link: with no UI there are no frames to rebuild providers.
     final link = ref.watch(nodeLinkProvider);
     var wasUp = link.state is LinkUp;
@@ -305,7 +325,7 @@ class LocationShareController extends Notifier<LocationShareState> {
       state = state.copyWith(access: access);
       if (access != LocationAccess.granted || !_wanted || _sub != null) return;
       _sub = source
-          .watch(distanceFilterM: distanceFilterM)
+          .watch(distanceFilterM: _saving ? saverDistanceFilterM : distanceFilterM)
           .listen(
             _offer,
             onError: (Object e) {
