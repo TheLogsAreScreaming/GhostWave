@@ -1,10 +1,13 @@
 package org.ghostwave.ghostwave_app
 
+import android.app.StatusBarManager
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.drawable.Icon
 import android.net.Uri
+import android.os.Build
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 
@@ -48,7 +51,49 @@ object HomeSurfaces {
                     refreshWidgets(app)
                     result.success(null)
                 }
+                "offerSosTile" -> offerSosTile(app, result)
                 else -> result.notImplemented()
+            }
+        }
+    }
+
+    /**
+     * Asks the system to offer the SOS Quick Settings tile (Android 13+; the
+     * user decides in the system's own dialog). Answers "added", "already",
+     * "declined", or "manual" where the system has no such dialog.
+     */
+    private fun offerSosTile(app: Context, result: MethodChannel.Result) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            result.success("manual")
+            return
+        }
+        val bar = app.getSystemService(StatusBarManager::class.java)
+        if (bar == null) {
+            result.success("manual")
+            return
+        }
+        var answered = false
+        try {
+            bar.requestAddTileService(
+                ComponentName(app, SosTileService::class.java),
+                app.getString(R.string.tile_sos),
+                Icon.createWithResource(app, R.drawable.ic_tile_sos),
+                app.mainExecutor,
+            ) { code ->
+                if (answered) return@requestAddTileService
+                answered = true
+                result.success(
+                    when (code) {
+                        StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED -> "added"
+                        StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED -> "already"
+                        else -> "declined"
+                    },
+                )
+            }
+        } catch (e: RuntimeException) {
+            if (!answered) {
+                answered = true
+                result.success("manual")
             }
         }
     }
