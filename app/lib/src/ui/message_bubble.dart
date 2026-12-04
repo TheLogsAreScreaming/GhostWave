@@ -71,6 +71,7 @@ class MessageBubble extends StatelessWidget {
     this.myReaction,
     this.highlighted = false,
     this.onShowOnMap,
+    this.onJourney,
     super.key,
   });
 
@@ -88,6 +89,9 @@ class MessageBubble extends StatelessWidget {
 
   /// Our current reaction, if any.
   final String? myReaction;
+
+  /// Opens the step-by-step delivery details; null hides the menu entry.
+  final VoidCallback? onJourney;
 
   /// Shows a position written in the text on the Map tab; null hides the button.
   final void Function(LatLon pos)? onShowOnMap;
@@ -181,6 +185,12 @@ class MessageBubble extends StatelessWidget {
                 title: const Text('Reply'),
                 onTap: () => Navigator.pop(sheet, 'reply'),
               ),
+            if (onJourney != null)
+              ListTile(
+                leading: const Icon(Icons.route_outlined),
+                title: Text(outgoing ? 'Where is it?' : 'How it got here'),
+                onTap: () => Navigator.pop(sheet, 'journey'),
+              ),
             if (onShowOnMap != null && places.isNotEmpty)
               ListTile(
                 leading: const Icon(Icons.map_outlined),
@@ -229,6 +239,8 @@ class MessageBubble extends StatelessWidget {
         onReact?.call(null);
       case 'reply':
         onReply?.call();
+      case 'journey':
+        onJourney?.call();
       case 'map':
         if (places.isNotEmpty) onShowOnMap?.call(places.first);
       case 'copy':
