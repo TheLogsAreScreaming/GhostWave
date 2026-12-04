@@ -605,10 +605,13 @@ class MeshController extends Notifier<MeshState> {
         if (_receiptFor(d, m))
           () {
             changed = true;
-            return m.copyWith(
-              state: MsgState.delivered,
-              msgId: d.msgId == 0 ? null : d.msgId,
-              rssiDbm: d.hasRssiDbm() ? d.rssiDbm : null,
+            return _logged(
+              m,
+              m.copyWith(
+                state: MsgState.delivered,
+                msgId: d.msgId == 0 ? null : d.msgId,
+                rssiDbm: d.hasRssiDbm() ? d.rssiDbm : null,
+              ),
             );
           }()
         else
@@ -1217,9 +1220,17 @@ class MeshController extends Notifier<MeshState> {
     if (!ref.mounted) return;
     final thread = state.messages[m.peer];
     if (thread == null) return;
-    final updated = [for (final x in thread) x.clientMsgId == m.clientMsgId && x.outgoing ? f(x) : x];
+    final updated = [for (final x in thread) x.clientMsgId == m.clientMsgId && x.outgoing ? _logged(x, f(x)) : x];
     state = state.copyWith(messages: {...state.messages, m.peer: updated});
     _save();
+  }
+
+  /// [after] with what changed since [before] added to its journey.
+  ChatMessage _logged(ChatMessage before, ChatMessage after) {
+    final journey = journeyAfter(before, after, _now());
+    return identical(journey, before.journey) && identical(after.journey, before.journey)
+        ? after
+        : after.copyWith(journey: journey);
   }
 
   void _replace(ChatMessage old, ChatMessage now) => _update(old, (_) => now);

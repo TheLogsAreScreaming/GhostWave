@@ -22,6 +22,7 @@ import 'format.dart';
 import 'node_details_screen.dart';
 import 'link_ping.dart';
 import 'message_bubble.dart';
+import 'message_journey_sheet.dart';
 import 'sarneg_screen.dart';
 import 'trace_route.dart';
 import 'theme.dart';
@@ -384,6 +385,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with ThreadJumper {
                             onReply: onReply,
                             onReact: onReact,
                             onShowOnMap: (p) => _showOnMap(p, view.names[row]),
+                            onJourney: () =>
+                                unawaited(showMessageJourney(context, message: m, peer: mesh.nameOf(widget.peer))),
                             outgoing: m.outgoing,
                             text: view.textOf(row),
                             at: m.at,

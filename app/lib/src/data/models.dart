@@ -19,6 +19,88 @@ enum MsgState {
   failed,
 }
 
+/// One thing that happened to an outgoing DM on its way.
+enum JourneyKind {
+  /// The radio holds no key for the other node yet, so it waits on the phone.
+  waitingForKey,
+
+  /// The radio took it and put it on the mesh.
+  accepted,
+
+  /// The radio took it but keeps it until the other node is heard.
+  heldByRadio,
+
+  /// The other node's receipt came back.
+  delivered,
+
+  /// The radio refused it.
+  failed,
+
+  /// Sending was cancelled here.
+  cancelled,
+
+  /// Queued again after a failure.
+  retried,
+}
+
+/// A [JourneyKind] and when it happened.
+class JourneyStep {
+  /// Creates a step.
+  const JourneyStep(this.kind, this.at, {this.note});
+
+  /// From [toJson]; null for a kind this version does not know.
+  static JourneyStep? fromJson(Object? j) {
+    if (j is! List || j.length < 2 || j[0] is! String || j[1] is! int) return null;
+    final kind = JourneyKind.values.where((k) => k.name == j[0]).firstOrNull;
+    if (kind == null) return null;
+    return JourneyStep(
+      kind,
+      DateTime.fromMillisecondsSinceEpoch(j[1] as int),
+      note: j.length > 2 && j[2] is String ? j[2] as String : null,
+    );
+  }
+
+  /// What happened.
+  final JourneyKind kind;
+
+  /// When.
+  final DateTime at;
+
+  /// The radio's reason, for [JourneyKind.failed] and [JourneyKind.cancelled].
+  final String? note;
+
+  /// JSON form.
+  List<Object> toJson() => [kind.name, at.millisecondsSinceEpoch, ?note];
+}
+
+/// The most steps kept per message; older ones are dropped first.
+const int kMaxJourneySteps = 12;
+
+/// [before]'s journey plus whatever changed on the way to [after], at [now].
+List<JourneyStep> journeyAfter(ChatMessage before, ChatMessage after, DateTime now) {
+  if (!after.outgoing) return after.journey;
+  final added = <JourneyStep>[];
+  if (after.state != before.state) {
+    switch (after.state) {
+      case MsgState.sent:
+        added.add(JourneyStep(after.held ? JourneyKind.heldByRadio : JourneyKind.accepted, now));
+      case MsgState.delivered:
+        added.add(JourneyStep(JourneyKind.delivered, now));
+      case MsgState.failed:
+        final cancelled = before.state == MsgState.sent && (after.error ?? '').startsWith('Cancelled');
+        added.add(JourneyStep(cancelled ? JourneyKind.cancelled : JourneyKind.failed, now, note: after.error));
+      case MsgState.pending:
+        if (before.state == MsgState.failed) added.add(JourneyStep(JourneyKind.retried, now));
+    }
+  }
+  if (after.state == MsgState.pending && after.awaitingKey && !before.awaitingKey) {
+    added.add(JourneyStep(JourneyKind.waitingForKey, now));
+  }
+  if (added.isEmpty) return before.journey;
+  final all = [...before.journey, ...added];
+  return all.length > kMaxJourneySteps ? all.sublist(all.length - kMaxJourneySteps) : all;
+}
+
 /// One DM, either way.
 class ChatMessage {
   /// Creates a message.
@@ -35,6 +117,7 @@ class ChatMessage {
     this.rssiDbm,
     this.held = false,
     this.awaitingKey = false,
+    this.journey = const [],
   });
 
   /// From [toJson].
@@ -51,6 +134,10 @@ class ChatMessage {
     rssiDbm: j['rssi'] as int?,
     held: (j['held'] as bool?) ?? false,
     awaitingKey: (j['awaitKey'] as bool?) ?? false,
+    journey: [
+      if (j['jrn'] case final List<Object?> steps)
+        for (final s in steps) ?JourneyStep.fromJson(s),
+    ],
   );
 
   /// The other node.
@@ -95,6 +182,10 @@ class ChatMessage {
   /// learns it (`PeerIdent`). Only meaningful while pending.
   final bool awaitingKey;
 
+  /// Outgoing: what happened to it and when, oldest first (see [journeyAfter]).
+  /// Empty for messages from before this was recorded.
+  final List<JourneyStep> journey;
+
   /// A copy with some fields changed.
   ChatMessage copyWith({
     MsgState? state,
@@ -104,6 +195,7 @@ class ChatMessage {
     int? rssiDbm,
     bool? held,
     bool? awaitingKey,
+    List<JourneyStep>? journey,
   }) => ChatMessage(
     peer: peer,
     outgoing: outgoing,
@@ -117,6 +209,7 @@ class ChatMessage {
     rssiDbm: rssiDbm ?? this.rssiDbm,
     held: held ?? this.held,
     awaitingKey: awaitingKey ?? this.awaitingKey,
+    journey: journey ?? this.journey,
   );
 
   /// JSON form.
@@ -133,6 +226,7 @@ class ChatMessage {
     'rssi': ?rssiDbm,
     if (held) 'held': true,
     if (awaitingKey) 'awaitKey': true,
+    if (journey.isNotEmpty) 'jrn': [for (final s in journey) s.toJson()],
   };
 }
 
