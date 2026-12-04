@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../app/home_surfaces.dart';
 import '../app/mesh_controller.dart';
 import '../app/preferences.dart';
 import '../app/providers.dart';
@@ -15,6 +16,16 @@ import 'format.dart';
 import 'widgets.dart';
 import 'trip_screen.dart';
 import 'theme.dart';
+
+/// What to tell the user after offering the Quick Settings tile.
+String sosTileOfferMessage(SosTileOffer r) => switch (r) {
+  SosTileOffer.added => 'Added. Pull down from the top of the screen to find GhostWave SOS.',
+  SosTileOffer.already => 'GhostWave SOS is already in your Quick Settings.',
+  SosTileOffer.declined => 'Not added. You can add it here any time.',
+  SosTileOffer.manual =>
+    'Pull down from the top of the screen, tap the pencil or Edit, and drag GhostWave SOS into your tiles.',
+  SosTileOffer.unsupported => 'This device has no Quick Settings tiles.',
+};
 
 /// How long the SOS button must be held.
 const Duration kSosHold = Duration(seconds: 3);
@@ -70,6 +81,12 @@ class _SosScreenState extends ConsumerState<SosScreen> {
       ),
     );
     if (ok == true) await _run(() => ref.read(meshProvider.notifier).stopSos());
+  }
+
+  Future<void> _offerTile() async {
+    final r = await ref.read(homeSurfacesProvider).offerSosTile();
+    if (!mounted) return;
+    showSnack(context, sosTileOfferMessage(r));
   }
 
   @override
@@ -174,6 +191,32 @@ class _SosScreenState extends ConsumerState<SosScreen> {
                 for (final a in mesh.alerts) ...[
                   AlertTile(alert: a, online: online),
                   const SizedBox(height: GwSpace.sm),
+                ],
+                if (ref.watch(homeSurfacesProvider).hasSosTile) ...[
+                  const SizedBox(height: GwSpace.lg),
+                  const SectionLabel('Get here faster'),
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(GwSpace.lg),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Put an SOS button in your Quick Settings (the panel you pull down from the top of the '
+                            'screen). It opens this screen from anywhere. It never sends an SOS by itself: you still '
+                            'press and hold here.',
+                            style: Theme.of(context).textTheme.bodyMedium,
+                          ),
+                          const SizedBox(height: GwSpace.sm),
+                          OutlinedButton.icon(
+                            onPressed: () => unawaited(_offerTile()),
+                            icon: const Icon(Icons.add_circle_outline),
+                            label: const Text('Add SOS to Quick Settings'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 ],
               ],
             ),

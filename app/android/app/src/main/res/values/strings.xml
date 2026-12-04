@@ -5,6 +5,8 @@
     <string name="widget_description">Your radio link, unread messages and trip contacts, with Check in and SOS</string>
     <string name="shortcut_sos">SOS</string>
     <string name="shortcut_sos_long">Open the SOS screen</string>
+    <string name="tile_sos">GhostWave SOS</string>
+    <string name="tile_sos_subtitle">Opens the SOS screen</string>
     <string name="shortcut_checkin">Check in</string>
     <string name="shortcut_checkin_long">Open trip check-ins</string>
     <string name="shortcut_chats">Chats</string>

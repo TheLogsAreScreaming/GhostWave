@@ -14,6 +14,7 @@ import 'package:ghostwave_app/src/app/providers.dart';
 import 'package:ghostwave_app/src/data/models.dart';
 import 'package:ghostwave_app/src/link/contact_card.dart';
 import 'package:ghostwave_app/src/ui/privacy_screen.dart';
+import 'package:ghostwave_app/src/ui/sos_screen.dart';
 import 'package:ghostwave_app/src/ui/theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -32,6 +33,18 @@ class FakeSurfaces implements HomeSurfacesPlatform {
 
   @override
   Future<void> showOnWidget(WidgetText text) async => shown.add(text);
+
+  SosTileOffer tileAnswer = SosTileOffer.added;
+  int tileOffers = 0;
+
+  @override
+  bool get hasSosTile => true;
+
+  @override
+  Future<SosTileOffer> offerSosTile() async {
+    tileOffers++;
+    return tileAnswer;
+  }
 }
 
 Future<FakeSurfaces> _pumpApp(WidgetTester tester) async {
@@ -86,6 +99,48 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Trip & check-ins'), findsNothing, reason: 'the trip page was closed');
     expect(find.text('Chats'), findsWidgets);
+  });
+
+  testWidgets('the SOS screen offers the Quick Settings tile and says how it went', (tester) async {
+    final s = await _pumpApp(tester);
+    s.launches.add(LaunchAction.sos);
+    await tester.pumpAndSettle();
+    final button = find.text('Add SOS to Quick Settings');
+    await tester.scrollUntilVisible(button, 200, scrollable: find.byType(Scrollable).last);
+    await tester.drag(find.byType(Scrollable).last, const Offset(0, -300));
+    await tester.pumpAndSettle();
+    await tester.tap(button);
+    await tester.pump();
+    await tester.pump();
+    expect(s.tileOffers, 1);
+    expect(find.textContaining('Added. Pull down'), findsOneWidget);
+    expect(find.textContaining('hold for 3 seconds'), findsWidgets, reason: 'offering the tile sends nothing');
+  });
+
+  test('tile answers from Android and what the user is told', () {
+    expect(sosTileOfferNamed('added'), SosTileOffer.added);
+    expect(sosTileOfferNamed('already'), SosTileOffer.already);
+    expect(sosTileOfferNamed('declined'), SosTileOffer.declined);
+    expect(sosTileOfferNamed('manual'), SosTileOffer.manual);
+    expect(sosTileOfferNamed(null), SosTileOffer.manual);
+    for (final r in SosTileOffer.values) {
+      expect(sosTileOfferMessage(r), isNotEmpty);
+    }
+    expect(sosTileOfferMessage(SosTileOffer.manual), contains('Edit'));
+  });
+
+  test('Android: the SOS tile only the system can bind, and it only opens the SOS screen', () {
+    final manifest = File('android/app/src/main/AndroidManifest.xml').readAsStringSync();
+    expect(
+      RegExp(r'android:name="\.SosTileService"[^>]*android:permission="android\.permission\.BIND_QUICK_SETTINGS_TILE"')
+          .hasMatch(manifest),
+      isTrue,
+    );
+    expect(manifest, contains('android.service.quicksettings.action.QS_TILE'));
+    final tile = File('android/app/src/main/kotlin/org/ghostwave/ghostwave_app/SosTileService.kt').readAsStringSync();
+    expect(tile, contains('HomeSurfaces.openIntent(this, "sos")'));
+    expect(tile, isNot(contains('MethodChannel')), reason: 'the tile cannot reach the radio');
+    expect(tile, contains('unlockAndRun'), reason: 'a locked phone asks for the unlock first');
   });
 
   test('only ghostwave card links of a sane length are taken', () {

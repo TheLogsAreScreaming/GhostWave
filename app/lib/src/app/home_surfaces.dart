@@ -48,6 +48,32 @@ String? cardLinkOf(String? pending) {
   return lower.startsWith('ghostwave:') || lower.startsWith('ghostwave-ch:') ? link : null;
 }
 
+/// How an offer to add the SOS Quick Settings tile ended.
+enum SosTileOffer {
+  /// The user added it.
+  added,
+
+  /// It was there already.
+  already,
+
+  /// The user said no, or closed the system's question.
+  declined,
+
+  /// The system cannot ask: the user adds it by editing Quick Settings.
+  manual,
+
+  /// This platform has no such tile.
+  unsupported,
+}
+
+/// [name] from `HomeSurfaces.kt` as a [SosTileOffer]; anything else is manual.
+SosTileOffer sosTileOfferNamed(String? name) => switch (name) {
+  'added' => SosTileOffer.added,
+  'already' => SosTileOffer.already,
+  'declined' => SosTileOffer.declined,
+  _ => SosTileOffer.manual,
+};
+
 /// What the widget shows.
 class WidgetText {
   /// Creates the text.
@@ -124,6 +150,13 @@ abstract interface class HomeSurfacesPlatform {
 
   /// Shows [text] on the home-screen widget.
   Future<void> showOnWidget(WidgetText text);
+
+  /// Whether this platform has a Quick Settings tile for SOS.
+  bool get hasSosTile;
+
+  /// Asks the system to offer the SOS Quick Settings tile. The tile only
+  /// opens the SOS screen; the user decides in the system's own dialog.
+  Future<SosTileOffer> offerSosTile();
 }
 
 /// No shortcuts or widget (tests, other platforms).
@@ -139,6 +172,12 @@ class NoHomeSurfaces implements HomeSurfacesPlatform {
 
   @override
   Future<void> showOnWidget(WidgetText text) async {}
+
+  @override
+  bool get hasSosTile => false;
+
+  @override
+  Future<SosTileOffer> offerSosTile() async => SosTileOffer.unsupported;
 }
 
 /// Android: `HomeSurfaces.kt`.
@@ -209,6 +248,21 @@ class AndroidHomeSurfaces implements HomeSurfacesPlatform {
       debugPrint('widget: $e');
     } on MissingPluginException {
       // no native side
+    }
+  }
+
+  @override
+  bool get hasSosTile => true;
+
+  @override
+  Future<SosTileOffer> offerSosTile() async {
+    try {
+      return sosTileOfferNamed(await _widget.invokeMethod<String>('offerSosTile'));
+    } on PlatformException catch (e) {
+      debugPrint('sos tile: $e');
+      return SosTileOffer.manual;
+    } on MissingPluginException {
+      return SosTileOffer.manual;
     }
   }
 }

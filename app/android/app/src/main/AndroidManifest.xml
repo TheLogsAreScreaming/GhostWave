@@ -70,6 +70,21 @@
                 <data android:scheme="ghostwave-ch"/>
             </intent-filter>
         </activity>
+        <!-- Quick Settings tile: opens the SOS screen. It sends nothing; only the
+             system may bind it. -->
+        <service
+            android:name=".SosTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_tile_sos"
+            android:label="@string/tile_sos"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE"/>
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="false"/>
+        </service>
         <!-- Home-screen widget. The app pushes its text; it never polls. -->
         <receiver
             android:name=".StatusWidget"
