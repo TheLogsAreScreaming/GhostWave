@@ -14,9 +14,10 @@ import '../app/traffic.dart';
 import '../link/contact_card.dart' show nodeIdHex;
 import '../link/geo.dart';
 import '../map/offline_maps.dart';
+import '../data/coverage_grid.dart';
 import '../data/coverage_sample.dart';
 import '../data/traffic.dart';
-import 'coverage_screen.dart' show coverageLook;
+import 'coverage_screen.dart' show coverageClassColor, coverageLook;
 import 'format.dart';
 import 'node_details_screen.dart';
 import 'offline_maps_screen.dart';
@@ -66,6 +67,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   bool _fitted = false;
   bool _showTrails = true;
   bool _showCoverage = true;
+  bool _coverageSquares = false;
 
   /// Colour-blind-safe line colours (Okabe-Ito), one per trip contact.
   static const _trailColors = [
@@ -413,6 +415,13 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     final coverage = walk == null
         ? const <CoverageSample>[]
         : [for (final p in walk.pings) sampleOf(walk, p, mesh.messages, covNow)];
+    // every walk, binned into squares; only worked out while shown
+    final squares = _showCoverage && _coverageSquares && coverage.isNotEmpty
+        ? coverageSquares([
+            for (final w in covState.walks)
+              for (final p in w.pings) sampleOf(w, p, mesh.messages, covNow),
+          ])
+        : const <CoverageSquare>[];
     final trails = [
       for (final (i, e) in mesh.trails.entries.where((e) => e.value.length > 1).indexed)
         (
@@ -529,7 +538,19 @@ class _MapScreenState extends ConsumerState<MapScreen> {
                       ),
                   ],
                 ),
-              if (_showCoverage && coverage.isNotEmpty)
+              if (squares.isNotEmpty)
+                PolygonLayer(
+                  polygons: [
+                    for (final q in squares)
+                      Polygon(
+                        points: [for (final (lat, lon) in q.corners) ll.LatLng(lat, lon)],
+                        color: coverageClassColor(q.best).withValues(alpha: 0.45),
+                        borderColor: coverageClassColor(q.best),
+                        borderStrokeWidth: 1.5,
+                      ),
+                  ],
+                ),
+              if (_showCoverage && !_coverageSquares && coverage.isNotEmpty)
                 CircleLayer(
                   circles: [
                     for (final s in coverage)
@@ -656,7 +677,23 @@ class _MapScreenState extends ConsumerState<MapScreen> {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('Coverage: ${coverage.length} pings', style: Theme.of(context).textTheme.labelSmall),
+                        SegmentedButton<bool>(
+                          showSelectedIcon: false,
+                          style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                          segments: const [
+                            ButtonSegment(value: false, label: Text('Last walk')),
+                            ButtonSegment(value: true, label: Text('All walks')),
+                          ],
+                          selected: {_coverageSquares},
+                          onSelectionChanged: (v) => setState(() => _coverageSquares = v.first),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          _coverageSquares
+                              ? '${squares.length} squares of ${kCoverageCellMeters.round()} m, best result in each'
+                              : 'Coverage: ${coverage.length} pings',
+                          style: Theme.of(context).textTheme.labelSmall,
+                        ),
                         for (final (label, color) in const [
                           ('strong', Color(0xFF009E73)),
                           ('fair', Color(0xFFF0E442)),
