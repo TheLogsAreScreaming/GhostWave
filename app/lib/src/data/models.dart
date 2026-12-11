@@ -118,6 +118,7 @@ class ChatMessage {
     this.held = false,
     this.awaitingKey = false,
     this.journey = const [],
+    this.relays,
   });
 
   /// From [toJson].
@@ -132,6 +133,7 @@ class ChatMessage {
     error: j['err'] as String?,
     replayed: (j['replayed'] as bool?) ?? false,
     rssiDbm: j['rssi'] as int?,
+    relays: j['relays'] as int?,
     held: (j['held'] as bool?) ?? false,
     awaitingKey: (j['awaitKey'] as bool?) ?? false,
     journey: [
@@ -170,6 +172,11 @@ class ChatMessage {
   /// Signal, whole dBm, of the last hop as our node heard it: the message
   /// itself (incoming) or its receipt (outgoing). Null from older nodes.
   final int? rssiDbm;
+
+  /// Incoming: relays it passed through on the way, 0 when our node heard it
+  /// straight from the sender (`TextMessage.relays`, protocol 1.17). Null from
+  /// older nodes and for outgoing messages.
+  final int? relays;
 
   /// Outgoing, [MsgState.sent]: the node keeps it in its store until the other
   /// node is heard, since it knows no position for it and has not heard it
@@ -210,6 +217,7 @@ class ChatMessage {
     held: held ?? this.held,
     awaitingKey: awaitingKey ?? this.awaitingKey,
     journey: journey ?? this.journey,
+    relays: relays,
   );
 
   /// JSON form.
@@ -224,6 +232,7 @@ class ChatMessage {
     if (error != null) 'err': error,
     if (replayed) 'replayed': true,
     'rssi': ?rssiDbm,
+    'relays': ?relays,
     if (held) 'held': true,
     if (awaitingKey) 'awaitKey': true,
     if (journey.isNotEmpty) 'jrn': [for (final s in journey) s.toJson()],

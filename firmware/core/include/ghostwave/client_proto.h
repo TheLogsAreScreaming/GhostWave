@@ -35,7 +35,8 @@ constexpr uint8_t kProtocolVersion = 1;
 // 14: SendQueued.held (the DM waits in the store until its destination is heard).
 // 15: CancelSend / SendCancelled (take back a DM that still waits in the store).
 // 16: PowerOff (the node powers itself off, as the `poweroff` console command).
-constexpr uint32_t kProtocolMinor = 16;
+// 17: TextMessage.relays (how many relays a direct message passed through).
+constexpr uint32_t kProtocolMinor = 17;
 constexpr size_t kFrameHeader = 4;
 // Whole frame, header included. 180 fits one BLE write at ATT MTU 185 (the
 // smallest a current iPhone negotiates), so a frame is never split there.
@@ -295,6 +296,9 @@ struct FromRadio {
   // Text / Delivered / Neighbor / ChannelMessage: signal of the frame that
   // carried it, as this node heard it (the last hop). 1.7; absent on older nodes.
   OptI32 rssiDbm;
+  // Text: relays the message passed through on the way here, 0 when heard
+  // straight from the sender. 1.17; absent on older nodes.
+  OptU32 relays;
   // Settings (1.11)
   SettingsMsg settings;
   // Error

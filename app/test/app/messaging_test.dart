@@ -347,6 +347,41 @@ void main() {
     });
   });
 
+  group('relays (protocol 1.17)', () {
+    test('incoming DMs keep how many relays they passed; older nodes send none; saved and restored', () async {
+      final n = ChannelNode();
+      c.read(nodeLinkProvider).connect(n.node);
+      await settle();
+      await ctl().addContact(ContactCard(nodeId: bob, ed25519Pub: key(1), name: 'bob'));
+      n.node.last
+        ..send(
+          pb.FromRadio(
+            text: pb.TextMessage(src: bob, msgId: 1, text: utf8.encode('near'), relays: 0),
+          ),
+        )
+        ..send(
+          pb.FromRadio(
+            text: pb.TextMessage(src: bob, msgId: 2, text: utf8.encode('far'), relays: 4),
+          ),
+        )
+        ..send(
+          pb.FromRadio(
+            text: pb.TextMessage(src: bob, msgId: 3, text: utf8.encode('old node')),
+          ),
+        );
+      await settle();
+      final msgs = mesh().messages[bob]!;
+      ChatMessage by(String t) => msgs.firstWhere((m) => m.text == t);
+      expect(by('near').relays, 0, reason: 'direct is 0, not unknown');
+      expect(by('far').relays, 4);
+      expect(by('old node').relays, isNull);
+      expect(ChatMessage.fromJson(by('far').toJson()).relays, 4);
+      expect(ChatMessage.fromJson(by('near').toJson()).relays, 0);
+      expect(by('old node').toJson().containsKey('relays'), isFalse);
+      expect(by('far').copyWith(state: MsgState.delivered).relays, 4);
+    });
+  });
+
   group('heard from', () {
     test('a delivery receipt counts as hearing the node, once per message', () async {
       final n = ChannelNode();

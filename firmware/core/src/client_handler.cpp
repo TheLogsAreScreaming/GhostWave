@@ -365,6 +365,8 @@ void Handler::onMessage(uint32_t src, uint32_t msgId, const std::vector<uint8_t>
   m.text = payload;
   if (m.text.size() > 128) m.text.resize(128);   // cannot happen: radio frames are 128 bytes
   stampSignal(m);
+  int relays = 0;
+  if (r_.rxRelays(relays)) m.relays.set(static_cast<uint32_t>(relays));
   event(m, true);
 }
 

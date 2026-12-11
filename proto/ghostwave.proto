@@ -318,6 +318,7 @@ message TextMessage {
   bytes text = 3;                // as received; usually UTF-8, not guaranteed
   Position src_pos = 4;          // reserved: not filled by v1 nodes
   optional sint32 rssi_dbm = 5;  // 1.7: how this node heard the frame (last hop), whole dBm
+  optional uint32 relays = 6;    // 1.17: relays it passed through on the way here; 0 = heard from the sender
 }
 
 message Delivered {

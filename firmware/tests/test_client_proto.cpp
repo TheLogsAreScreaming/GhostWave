@@ -53,7 +53,7 @@ static bool sameFrom(const FromRadio& a, const FromRadio& b) {
          a.answered == b.answered && a.reverseDbm == b.reverseDbm && a.fwdNodes == b.fwdNodes &&
          a.fwdRssi == b.fwdRssi && a.backNodes == b.backNodes && a.backRssi == b.backRssi &&
          a.settings == b.settings &&
-         a.batteryMv == b.batteryMv && a.uptimeS == b.uptimeS && a.ageS == b.ageS;
+         a.batteryMv == b.batteryMv && a.uptimeS == b.uptimeS && a.ageS == b.ageS && a.relays == b.relays;
 }
 
 static std::vector<ToRadio> sampleTo() {
@@ -180,6 +180,10 @@ static std::vector<FromRadio> sampleFrom() {
   // 1.7 signal of the frame that carried an event
   m = {}, m.kind = FromKind::Text, m.src = 0xCAFE0003, m.msgId = 5, m.text = B("RT 5");
   m.rssiDbm.set(-97);
+  v.push_back(m);
+  m.relays.set(0);   // 1.17: heard straight from the sender, distinct from "not reported"
+  v.push_back(m);
+  m.relays.set(14);
   v.push_back(m);
   m = {}, m.kind = FromKind::Delivered, m.dest = 2, m.msgId = 3, m.clientMsgId = 4;
   m.rssiDbm.set(-200);

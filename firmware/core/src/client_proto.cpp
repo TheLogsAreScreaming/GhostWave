@@ -549,6 +549,7 @@ bool encodeFrom(const FromRadio& m, Bytes& out) {
       s.bytes(3, m.text);
       s.pos(4, m.pos);
       s.optSint(5, m.rssiDbm);
+      s.opt(6, m.relays);
       break;
     case FromKind::Delivered:
     case FromKind::SendQueued:
@@ -709,6 +710,7 @@ bool decodeFrom(const uint8_t* p, size_t n, FromRadio& m) {
             case 3: return ok(x.bytes(m.text));
             case 4: return ok(parsePos(x, m.pos));
             case 5: return ok(x.optSint(m.rssiDbm));
+            case 6: return ok(x.opt(m.relays));
           }
           return 0;
         case FromKind::Delivered:

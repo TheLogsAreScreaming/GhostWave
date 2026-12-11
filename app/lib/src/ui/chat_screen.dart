@@ -428,6 +428,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with ThreadJumper, Widg
                             replayed: m.replayed,
                             error: m.error,
                             rssiDbm: m.rssiDbm,
+                            relays: m.relays,
                             onRetry: m.outgoing && m.state == MsgState.failed ? () => unawaited(ctl.retry(m)) : null,
                             onCancel: m.outgoing && m.state == MsgState.sent && m.held && ctl.nodeCanCancelSend
                                 ? () => unawaited(cancelHeldDm(context, ctl, m))
@@ -452,6 +453,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with ThreadJumper, Widg
                             replayed: item.replayed,
                             error: item.error,
                             rssiDbm: item.rssiDbm,
+                            relays: item.relays,
                             progress: switch (item.parts.values.where((p) => p.state == MsgState.delivered).length) {
                               final n when item.outgoing && n > 0 && n < item.total => '$n of ${item.total} delivered',
                               _ => null,

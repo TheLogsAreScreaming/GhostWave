@@ -63,6 +63,7 @@ class MessageBubble extends StatelessWidget {
     this.held = false,
     this.awaitingKey = false,
     this.rssiDbm,
+    this.relays,
     this.progress,
     this.quote,
     this.reactions = const [],
@@ -131,6 +132,9 @@ class MessageBubble extends StatelessWidget {
 
   /// Signal of the last hop: the message (incoming) or its receipt (outgoing).
   final int? rssiDbm;
+
+  /// Incoming: relays it passed through, 0 when heard from the sender itself.
+  final int? relays;
 
   /// Replaces the badge's word when only part is done, e.g. "2 of 3 delivered".
   final String? progress;
@@ -379,6 +383,11 @@ class MessageBubble extends StatelessWidget {
                       Tooltip(
                         message: outgoing ? 'Receipt heard at ${signalText(d)}' : 'Heard at ${signalText(d)}',
                         child: Text(' · $d dBm', style: meta, semanticsLabel: 'signal ${signalText(d)}'),
+                      ),
+                    if (relays case final n? when !outgoing)
+                      Tooltip(
+                        message: relayTooltip(n),
+                        child: Text(' · ${relayShort(n)}', style: meta, semanticsLabel: relayTooltip(n)),
                       ),
                     if (outgoing) ...[
                       const SizedBox(width: 6),
@@ -638,3 +647,14 @@ class _SwipeToReplyState extends State<_SwipeToReply> {
     );
   }
 }
+
+/// A message's relay count, short: "direct", "1 relay", "3 relays".
+String relayShort(int relays) => switch (relays) {
+  0 => 'direct',
+  1 => '1 relay',
+  _ => '$relays relays',
+};
+
+/// The same, said in full.
+String relayTooltip(int relays) =>
+    relays == 0 ? 'Came straight from the sender, no relays' : 'Passed through ${relayShort(relays)} on the way here';

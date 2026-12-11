@@ -562,6 +562,7 @@ class MeshController extends Notifier<MeshState> {
       msgId: t.msgId,
       replayed: replayed,
       rssiDbm: t.hasRssiDbm() ? t.rssiDbm : null,
+      relays: t.hasRelays() ? t.relays : null,
     );
     final contacts = Map<int, Contact>.of(state.contacts);
     contacts[t.src] = (contacts[t.src] ?? Contact(nodeId: t.src)).copyWith(lastSeen: _now());

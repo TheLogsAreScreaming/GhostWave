@@ -1143,9 +1143,19 @@ const TextMessage$json = {
       '10': 'rssiDbm',
       '17': true
     },
+    {
+      '1': 'relays',
+      '3': 6,
+      '4': 1,
+      '5': 13,
+      '9': 1,
+      '10': 'relays',
+      '17': true
+    },
   ],
   '8': [
     {'1': '_rssi_dbm'},
+    {'1': '_relays'},
   ],
 };
 
@@ -1153,8 +1163,8 @@ const TextMessage$json = {
 final $typed_data.Uint8List textMessageDescriptor = $convert.base64Decode(
     'CgtUZXh0TWVzc2FnZRIQCgNzcmMYASABKAdSA3NyYxIVCgZtc2dfaWQYAiABKAdSBW1zZ0lkEh'
     'IKBHRleHQYAyABKAxSBHRleHQSNgoHc3JjX3BvcxgEIAEoCzIdLmdob3N0d2F2ZS5jbGllbnQu'
-    'djEuUG9zaXRpb25SBnNyY1BvcxIeCghyc3NpX2RibRgFIAEoEUgAUgdyc3NpRGJtiAEBQgsKCV'
-    '9yc3NpX2RibQ==');
+    'djEuUG9zaXRpb25SBnNyY1BvcxIeCghyc3NpX2RibRgFIAEoEUgAUgdyc3NpRGJtiAEBEhsKBn'
+    'JlbGF5cxgGIAEoDUgBUgZyZWxheXOIAQFCCwoJX3Jzc2lfZGJtQgkKB19yZWxheXM=');
 
 @$core.Deprecated('Use deliveredDescriptor instead')
 const Delivered$json = {
