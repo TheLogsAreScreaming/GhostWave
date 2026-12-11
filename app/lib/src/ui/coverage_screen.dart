@@ -5,6 +5,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'export_file.dart';
+import '../data/geo_export.dart';
+import '../app/geo_exports.dart';
 import '../app/backup.dart';
 import '../app/coverage.dart';
 import '../app/location_share.dart';
@@ -86,6 +89,17 @@ class _CoverageScreenState extends ConsumerState<CoverageScreen> {
     }
   }
 
+  Future<void> _exportMap(CoverageWalk w, {required bool kml}) async {
+    final mesh = ref.read(meshProvider);
+    final now = DateTime.now().toUtc();
+    final dest = mesh.nameOf(w.dest);
+    final geo = walkGeo(dest, [for (final p in w.pings) sampleOf(w, p, mesh.messages, now)]);
+    final text = kml
+        ? toKml(name: 'Coverage walk toward $dest', points: geo.points, tracks: geo.tracks)
+        : toGpx(points: geo.points, tracks: geo.tracks);
+    await saveTextExport(context, ref, 'ghostwave-coverage-${w.id}.${kml ? 'kml' : 'gpx'}', text, kml ? 'KML' : 'GPX');
+  }
+
   @override
   Widget build(BuildContext context) {
     final cov = ref.watch(coverageProvider);
@@ -165,10 +179,13 @@ class _CoverageScreenState extends ConsumerState<CoverageScreen> {
                       trailing: PopupMenuButton<String>(
                         onSelected: (v) {
                           if (v == 'csv') unawaited(_export(w));
+                          if (v == 'gpx' || v == 'kml') unawaited(_exportMap(w, kml: v == 'kml'));
                           if (v == 'delete') ref.read(coverageProvider.notifier).delete(w.id);
                         },
                         itemBuilder: (_) => const [
                           PopupMenuItem(value: 'csv', child: Text('Export CSV')),
+                          PopupMenuItem(value: 'gpx', child: Text('Export GPX')),
+                          PopupMenuItem(value: 'kml', child: Text('Export KML (Google Earth)')),
                           PopupMenuItem(value: 'delete', child: Text('Delete')),
                         ],
                       ),

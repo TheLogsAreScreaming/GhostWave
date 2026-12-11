@@ -8,6 +8,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'export_file.dart';
+import '../data/geo_export.dart';
+import '../app/geo_exports.dart';
 import '../app/location_share.dart';
 import '../app/mesh_controller.dart';
 import '../app/preferences.dart';
@@ -421,7 +424,34 @@ class _WaypointsScreenState extends ConsumerState<WaypointsScreen> {
         if (_showHidden || !w.hidden) w,
     ];
     return Scaffold(
-      appBar: AppBar(title: const Text('Waypoints')),
+      appBar: AppBar(
+        title: const Text('Waypoints'),
+        actions: [
+          if (shown.isNotEmpty)
+            PopupMenuButton<String>(
+              tooltip: 'Export',
+              icon: const Icon(Icons.ios_share),
+              onSelected: (v) {
+                final points = waypointPoints(shown);
+                final kml = v == 'kml';
+                final text = kml ? toKml(name: 'Waypoints', points: points) : toGpx(points: points);
+                unawaited(
+                  saveTextExport(
+                    context,
+                    ref,
+                    'ghostwave-waypoints-${exportStamp(DateTime.now())}.${kml ? 'kml' : 'gpx'}',
+                    text,
+                    kml ? 'KML' : 'GPX',
+                  ),
+                );
+              },
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: 'gpx', child: Text('Export GPX')),
+                PopupMenuItem(value: 'kml', child: Text('Export KML (Google Earth)')),
+              ],
+            ),
+        ],
+      ),
       floatingActionButton: FloatingActionButton.extended(
         icon: const Icon(Icons.add_location_alt_outlined),
         label: const Text('New waypoint'),

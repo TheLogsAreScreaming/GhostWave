@@ -5,6 +5,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'export_file.dart';
+import '../data/geo_export.dart';
+import '../app/geo_exports.dart';
 import '../app/backup.dart';
 import '../app/mesh_controller.dart';
 import '../app/preferences.dart';
@@ -347,6 +350,13 @@ class _TrailsSection extends ConsumerWidget {
     }
   }
 
+  Future<void> _exportKml(BuildContext context, WidgetRef ref) async {
+    final mesh = ref.read(meshProvider);
+    final names = {for (final id in mesh.trails.keys) id: id == mesh.nodeId ? 'Me' : mesh.nameOf(id)};
+    final kml = toKml(name: 'Trip trails', tracks: trailTracks(pruneTrails(mesh.trails, DateTime.now()), names));
+    await saveTextExport(context, ref, 'ghostwave-trails-${exportStamp(DateTime.now())}.kml', kml, 'KML');
+  }
+
   Future<void> _clear(BuildContext context, WidgetRef ref) async {
     final ok = await showDialog<bool>(
       context: context,
@@ -386,6 +396,11 @@ class _TrailsSection extends ConsumerWidget {
               onPressed: points == 0 ? null : () => unawaited(_export(context, ref)),
               icon: const Icon(Icons.ios_share),
               label: const Text('Export GPX'),
+            ),
+            OutlinedButton.icon(
+              onPressed: points == 0 ? null : () => unawaited(_exportKml(context, ref)),
+              icon: const Icon(Icons.public),
+              label: const Text('Export KML'),
             ),
             TextButton.icon(
               onPressed: points == 0 ? null : () => unawaited(_clear(context, ref)),
