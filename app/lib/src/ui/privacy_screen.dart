@@ -95,6 +95,12 @@ class PrivacyScreen extends ConsumerWidget {
                     'Copies of your background photo and node pictures, in the app\'s own folder. Never sent.',
                   ),
                   (Icons.tune, 'Settings', 'Units, the node address, and the like.'),
+                  (
+                    Icons.bug_report_outlined,
+                    'Error log',
+                    'The last 30 errors the app hit (what failed and where in the code), to help report a problem. '
+                        'Never sent: you copy it if you want to share it.',
+                  ),
                 ]),
                 section('What leaves this phone', const [
                   (

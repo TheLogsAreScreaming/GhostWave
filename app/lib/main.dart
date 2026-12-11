@@ -1,4 +1,5 @@
 import 'dart:io' show Platform;
+import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'src/app/background_link.dart';
 import 'src/app/coverage.dart';
+import 'src/app/crash_log.dart';
 import 'src/app/field_reports_controller.dart';
 import 'src/app/backup.dart';
 import 'src/app/home_surfaces.dart';
@@ -33,6 +35,18 @@ Future<void> main() async {
   registerFontLicenses();
   final prefs = await SharedPreferences.getInstance();
   final dir = await getApplicationSupportDirectory();
+  final crashLog = CrashLog(dir);
+  // Keep errors on this device so a problem can be reported (Settings, Error
+  // log). Nothing is sent anywhere.
+  FlutterError.onError = (details) {
+    FlutterError.presentError(details);
+    crashLog.record(details.exception, details.stack, context: details.context?.toString() ?? '');
+  };
+  PlatformDispatcher.instance.onError = (error, stack) {
+    debugPrint('uncaught: $error\n$stack');
+    crashLog.record(error, stack);
+    return true;
+  };
   MeshAlerts alerts = const NoMeshAlerts();
   try {
     alerts = await LocalMeshAlerts.create();
@@ -44,6 +58,7 @@ Future<void> main() async {
     ProviderScope(
       overrides: [
         sharedPrefsProvider.overrideWithValue(prefs),
+        crashLogProvider.overrideWithValue(crashLog),
         meshStoreProvider.overrideWithValue(MeshStore(dir, const SecureHistoryKeys())),
         meshAlertsProvider.overrideWithValue(alerts),
         if (alerts is LocalMeshAlerts) notificationActionSourceProvider.overrideWithValue(LocalMeshAlerts.actions),

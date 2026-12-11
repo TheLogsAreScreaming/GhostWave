@@ -14,6 +14,7 @@ import '../app/background_link.dart';
 import '../app/location_share.dart';
 import '../app/look.dart';
 import '../app/backup.dart';
+import '../app/crash_log.dart';
 import '../app/mesh_controller.dart';
 import '../app/node_hygiene.dart';
 import '../app/preferences.dart';
@@ -24,6 +25,7 @@ import '../data/sarneg.dart';
 import '../link/contact_card.dart';
 import '../link/session.dart';
 import 'background_setup_screen.dart';
+import 'error_log_screen.dart';
 import 'backup_screen.dart';
 import 'ignored_nodes_screen.dart';
 import 'look_screen.dart';
@@ -299,6 +301,12 @@ class SettingsScreen extends ConsumerWidget {
               subtitle: Text(version.isEmpty ? 'Phone app for the GhostWave mesh' : 'Version $version'),
             ),
             ListTile(
+              leading: const Icon(Icons.bug_report_outlined),
+              title: const Text('Error log'),
+              subtitle: const Text('Errors the app hit, kept on this phone to help report a problem'),
+              onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const ErrorLogScreen())),
+            ),
+            ListTile(
               leading: const Icon(Icons.description_outlined),
               title: const Text('Licenses'),
               subtitle: const Text('Open-source software and fonts used by the app'),
@@ -406,6 +414,7 @@ Future<void> confirmAndResetAppData(BuildContext context, WidgetRef ref) async {
     final photo = ref.read(lookProvider).photoPath;
     if (photo != null) await ref.read(lookPhotosProvider).remove(photo);
     await ref.read(sharedPrefsProvider).clear();
+    ref.read(crashLogProvider)?.clear();
     ref
       ..invalidate(tripProvider)
       ..invalidate(fieldReportsProvider)
