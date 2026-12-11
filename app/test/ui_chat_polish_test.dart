@@ -56,6 +56,30 @@ void main() {
     expect(find.text('2 of 3 delivered'), findsOneWidget);
   });
 
+  testWidgets('incoming messages say how many relays they came through', (tester) async {
+    final at = DateTime(2026, 12, 11, 9, 30);
+    MessageBubble make(int? relays, {bool outgoing = false}) => MessageBubble(
+      outgoing: outgoing,
+      text: 'hi',
+      at: at,
+      state: MsgState.delivered,
+      relays: relays,
+      onDelete: () {},
+    );
+    await bubble(tester, make(0));
+    expect(find.text(' · direct'), findsOneWidget);
+    await bubble(tester, make(1));
+    expect(find.text(' · 1 relay'), findsOneWidget);
+    await bubble(tester, make(3));
+    expect(find.text(' · 3 relays'), findsOneWidget);
+    expect(find.byTooltip('Passed through 3 relays on the way here'), findsOneWidget);
+    await bubble(tester, make(null));
+    expect(find.textContaining('relay'), findsNothing);
+    expect(find.textContaining('direct'), findsNothing);
+    await bubble(tester, make(2, outgoing: true));
+    expect(find.textContaining('relay'), findsNothing, reason: 'only incoming messages carry it');
+  });
+
   testWidgets('a position in the text gets a Show on map button and menu entry', (tester) async {
     final at = DateTime(2026, 11, 12, 9, 30);
     final shown = <(double, double)>[];

@@ -269,6 +269,7 @@ struct TestRadio : RadioPort {
 struct TestApp : AppPort {
   const Router* router = nullptr;   // set by Medium::add: callbacks note rxSignal()
   std::vector<int> msgDbm, deliveredDbm, neighborDbm;   // INT_MIN: no signal reported
+  std::vector<int> msgRelays;                            // INT_MIN: none reported
   struct Ping { uint32_t node; bool answered; int fwd, rev; };
   std::vector<Ping> pings;
   void onLinkPing(uint32_t node, bool answered, int fwd, int rev) override { pings.push_back({node, answered, fwd, rev}); }
@@ -299,6 +300,8 @@ struct TestApp : AppPort {
   void onMessage(uint32_t src, uint32_t, const std::vector<uint8_t>& p) override {
     got.push_back({src, p});
     msgDbm.push_back(sig());
+    int n = 0;
+    msgRelays.push_back(router && router->rxRelays(n) ? n : INT_MIN);
   }
   void onDelivered(uint32_t, uint32_t mid) override {
     delivered.push_back(mid);
@@ -878,6 +881,7 @@ static void testLine() {
   m.run(30000);
   CHECK(e.app.got.size() == 1);
   CHECK(!e.app.got.empty() && e.app.got[0].first == 100);
+  CHECK(e.app.msgRelays.size() == 1 && e.app.msgRelays[0] == 3);   // 1.17: 4 hops, 3 relays
   CHECK(a.app.delivered.size() == 1 && a.app.delivered[0] == mid);
   uint32_t dataTx = m.count(PType::Data) - before;
   std::printf("  data frames on air: %u (4 hops)\n", dataTx);
@@ -1000,8 +1004,10 @@ static void testRxSignal() {
   CHECK(a.router->send(701, {'h', 'i'}, m.now) != 0);
   m.run(30000);
   CHECK(b.app.msgDbm.size() == 1 && b.app.msgDbm[0] == -117);
+  CHECK(b.app.msgRelays.size() == 1 && b.app.msgRelays[0] == 0);   // 1.17: heard from the sender
   CHECK(a.app.deliveredDbm.size() == 1 && a.app.deliveredDbm[0] == -117);
   CHECK(!a.router->rxSignal(d));   // not inside a receive now
+  CHECK(!a.router->rxRelays(d));
   CHECK(a.router->lastHeard(d, at) && d == -117 && at <= m.now);
   // whole dBm, rounded; wild readings clamped
   Router& r = *a.router;

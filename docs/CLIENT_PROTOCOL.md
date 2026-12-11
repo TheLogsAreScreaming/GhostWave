@@ -33,6 +33,7 @@ requests with `UNKNOWN_REQUEST`. An older app ignores the new fields and events.
 | 8 | `SetTx` (27): turn the node's transmitter on or off from the app, saved, as `tx on`/`tx off`. Nodes without a transmit switch (ghostwaved) answer `UNKNOWN_REQUEST`. |
 | 7 | signal strength: `rssi_dbm` on `TextMessage`, `Delivered`, `Neighbor` and `ChannelMessage`; `Status.last_rssi_dbm` and `last_heard_s` |
 | 1 | group channels (`SendChannelText`, `AddChannel`, `RemoveChannel`, `ListChannels`, `ChannelMessage`, `Channel`, `ChannelsEnd`, `NodeInfo.max_channel_text_bytes`, error `CHANNEL_LIMIT`) and `SetName` |
+| 17 | `TextMessage.relays` (6): how many relays a direct message passed through before this node heard it; 0 when it came straight from the sender. Exact: every node starts data frames at the fixed hop limit (15) and each relay counts down by one. Absent on older nodes. Not on `ChannelMessage`, whose flood radius is the sender's setting. |
 
 ## 1. Transports
 
@@ -194,7 +195,7 @@ Notes on the requests:
 | # | Event | Fields | When |
 |---|---|---|---|
 | 10 | `NodeInfo` | `protocol_version`, `node_id`, `name`, `ed25519_pub`, `x25519_pub`, `legacy`, `firmware`, `max_text_bytes` | reply to `Hello` |
-| 11 | `TextMessage` | `src`, `msg_id`, `text`, `rssi_dbm` (1.7) | a DM for us arrived |
+| 11 | `TextMessage` | `src`, `msg_id`, `text`, `rssi_dbm` (1.7), `relays` (1.17) | a DM for us arrived |
 | 12 | `Delivered` | `dest`, `msg_id`, `client_msg_id`, `rssi_dbm` (1.7) | end-to-end receipt for our DM |
 | 13 | `SosAlert` | `src`, `seq`, `pos`, `accuracy_m`, `battery_pct`, `text` | a new SOS, or a newer seq of one already held |
 | 14 | `SosAckReceived` | `responder`, `seq` | someone acknowledged our SOS |

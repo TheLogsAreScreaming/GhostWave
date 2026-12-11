@@ -98,6 +98,16 @@ class LongMessageItem extends ChatItem {
     }
     return worst;
   }
+
+  /// The most relays any part passed through; null if none say.
+  int? get relays {
+    int? most;
+    for (final m in parts.values) {
+      final n = m.relays;
+      if (n != null && (most == null || n > most)) most = n;
+    }
+    return most;
+  }
 }
 
 /// [thread] (oldest first) as display rows (oldest first). Tagged parts with the

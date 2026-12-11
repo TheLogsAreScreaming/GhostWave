@@ -88,7 +88,7 @@ FROM_EVENTS = {
                        7: ("firmware", "str"), 8: ("max_text_bytes", "u32"), 9: ("protocol_minor", "u32"),
                        10: ("max_channel_text_bytes", "u32")}),
     11: ("text", {1: ("src", "fx32"), 2: ("msg_id", "fx32"), 3: ("text", "bytes"), 4: ("src_pos", "pos"),
-                  5: ("rssi_dbm", "osint")}),
+                  5: ("rssi_dbm", "osint"), 6: ("relays", "opt")}),
     12: ("delivered", {1: ("dest", "fx32"), 2: ("msg_id", "fx32"), 3: ("client_msg_id", "u32"),
                        4: ("rssi_dbm", "osint")}),
     13: ("sos", {1: ("src", "fx32"), 2: ("seq", "u32"), 3: ("pos", "pos"), 4: ("accuracy_m", "opt"),

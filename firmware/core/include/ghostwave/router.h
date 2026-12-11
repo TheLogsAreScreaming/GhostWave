@@ -333,6 +333,15 @@ class Router {
     dbm = rxDbm_;
     return true;
   }
+  // Relays the frame being handled right now passed through before this node
+  // heard it: 0 when the sender was heard directly. Exact for data frames,
+  // which every node starts at the fixed hop limit and each relay counts down
+  // by one; callers use it only for those. True only while onReceive runs.
+  bool rxRelays(int& relays) const {
+    if (!inRx_ || rxHopsLeft_ > cfg_.hopLimit) return false;
+    relays = cfg_.hopLimit - rxHopsLeft_;
+    return true;
+  }
   // The last good frame heard: its signal and when. False if none yet.
   bool lastHeard(int& dbm, uint64_t& atMs) const {
     if (!heardAny_) return false;
@@ -513,6 +522,7 @@ class Router {
   void sendDiag(uint32_t to, const uint8_t* payload, size_t n, uint64_t now);
   bool inRx_ = false, heardAny_ = false;
   int rxDbm_ = 0, lastDbm_ = 0;
+  uint8_t rxHopsLeft_ = 0;   // hop counter of the frame being handled (see rxRelays)
   bool lastSendHeld_ = false;
   uint64_t lastMs_ = 0;
 

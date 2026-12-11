@@ -3308,6 +3308,7 @@ class TextMessage extends $pb.GeneratedMessage {
     $core.List<$core.int>? text,
     Position? srcPos,
     $core.int? rssiDbm,
+    $core.int? relays,
   }) {
     final result = TextMessage._();
     if (src != null) result.src = src;
@@ -3315,6 +3316,7 @@ class TextMessage extends $pb.GeneratedMessage {
     if (text != null) result.text = text;
     if (srcPos != null) result.srcPos = srcPos;
     if (rssiDbm != null) result.rssiDbm = rssiDbm;
+    if (relays != null) result.relays = relays;
     return result;
   }
 
@@ -3339,6 +3341,7 @@ class TextMessage extends $pb.GeneratedMessage {
     ..aOM<Position>(4, _omitFieldNames ? '' : 'srcPos',
         subBuilder: Position.$_createMessage)
     ..aI(5, _omitFieldNames ? '' : 'rssiDbm', fieldType: $pb.PbFieldType.OS3)
+    ..aI(6, _omitFieldNames ? '' : 'relays', fieldType: $pb.PbFieldType.OU3)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -3409,6 +3412,15 @@ class TextMessage extends $pb.GeneratedMessage {
   $core.bool hasRssiDbm() => $_has(4);
   @$pb.TagNumber(5)
   void clearRssiDbm() => $_clearField(5);
+
+  @$pb.TagNumber(6)
+  $core.int get relays => $_getIZ(5);
+  @$pb.TagNumber(6)
+  set relays($core.int value) => $_setUnsignedInt32(5, value);
+  @$pb.TagNumber(6)
+  $core.bool hasRelays() => $_has(5);
+  @$pb.TagNumber(6)
+  void clearRelays() => $_clearField(6);
 }
 
 class Delivered extends $pb.GeneratedMessage {

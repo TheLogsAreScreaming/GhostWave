@@ -121,7 +121,7 @@ void main() {
       addTearDown(s.close);
       final info = await s.hello('right', pinFor: () async => '424242', requireEncrypted: true);
       expect(s.isEncrypted, isTrue);
-      expect(info.protocolMinor, 16);
+      expect(info.protocolMinor, 17);
       final status = await s.request(pb.ToRadio(getStatus: pb.GetStatus()));
       expect(status.hasStatus(), isTrue);
       expect(s.isClosed, isFalse);
@@ -322,6 +322,7 @@ void main() {
         final got = b.read(meshProvider).messages[infoA.nodeId]!.single;
         expect(got.text, 'from the app UI layer');
         expect(got.rssiDbm, isNotNull);
+        expect(got.relays, isNotNull, reason: 'relay count (1.17)');
         expect(a.read(meshProvider).messages[infoB.nodeId]!.single.rssiDbm, isNotNull, reason: 'receipt signal');
         expect(got.outgoing, isFalse);
         expect(b.read(meshProvider).unread[infoA.nodeId], 1);
