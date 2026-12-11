@@ -20,6 +20,7 @@ import 'coverage_screen.dart' show coverageLook;
 import 'format.dart';
 import 'node_details_screen.dart';
 import 'offline_maps_screen.dart';
+import 'settings_screen.dart' show packageInfoProvider;
 import 'range_rings_layer.dart';
 import 'tile_provider.dart';
 import 'traffic_map.dart';
@@ -102,10 +103,11 @@ class _MapScreenState extends ConsumerState<MapScreen> {
       for (final r in regions)
         if (r.urlTemplate == url) r,
     ];
-    final key = Object.hashAll([url, for (final r in usable) r.id]);
+    final userAgent = tileUserAgentFor(ref.watch(packageInfoProvider).value?.version);
+    final key = Object.hashAll([url, userAgent, for (final r in usable) r.id]);
     if (_tiles == null || key != _tilesKey) {
       _tilesKey = key;
-      _tiles = OfflineFirstTileProvider(store: store, regions: usable);
+      _tiles = OfflineFirstTileProvider(store: store, regions: usable, userAgent: userAgent);
     }
     return _tiles!;
   }

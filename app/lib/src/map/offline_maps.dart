@@ -14,11 +14,22 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:package_info_plus/package_info_plus.dart';
+
 /// The default base map: online viewing only.
 const String kOsmTileUrl = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 
-/// Names the app to tile servers, as the OSM policy requires.
-const String kTileUserAgent = 'GhostWave-app/0.1 (+https://github.com/TheLogsAreScreaming/GhostWave)';
+/// Names the app and its installed version to tile servers, as the OSM tile
+/// policy requires, with a page that says what the app is.
+String tileUserAgentFor(String? version) =>
+    'GhostWave/${version == null || version.isEmpty ? 'unknown' : version} '
+    '(+https://github.com/TheLogsAreScreaming/GhostWave-Releases)';
+
+/// The installed version, looked up once (null where the platform cannot say).
+final Future<String?> _installedVersion = PackageInfo.fromPlatform().then<String?>(
+  (i) => i.version,
+  onError: (Object _) => null,
+);
 
 /// Highest zoom a region may be downloaded at.
 const int kMaxOfflineZoom = 16;
@@ -224,7 +235,7 @@ typedef TileFetcher = Future<Uint8List?> Function(Uri url);
 
 /// [TileFetcher] over HTTP, naming the app.
 Future<Uint8List?> httpTileFetcher(Uri url) async {
-  final client = HttpClient()..userAgent = kTileUserAgent;
+  final client = HttpClient()..userAgent = tileUserAgentFor(await _installedVersion);
   try {
     final req = await client.getUrl(url).timeout(const Duration(seconds: 20));
     final res = await req.close().timeout(const Duration(seconds: 20));
