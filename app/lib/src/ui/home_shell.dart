@@ -1,6 +1,8 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../app/local_alerts.dart';
@@ -144,7 +146,9 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     ref.listen(mapFocusProvider, (_, f) {
       if (f != null) setState(() => _tab = _mapTab);
     });
-    final mesh = ref.watch(meshProvider);
+    // the shell shows only badges and the transmit banner: rebuild for those
+    ref.watch(meshProvider.select((m) => (m.unread, m.channelUnread, m.alerts, m.ownSos, m.txOff)));
+    final mesh = ref.read(meshProvider);
     final unread = mesh.totalUnread;
     final alerts = mesh.activeAlerts.length;
     final sosBadge = alerts > 0 || mesh.ownSos.active;
@@ -182,6 +186,34 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       ),
     );
     void select(int i) => setState(() => _tab = i);
+    // Ctrl+1..5 (Cmd on a Mac) switch tabs, in the order shown
+    final mac = defaultTargetPlatform == TargetPlatform.macOS || defaultTargetPlatform == TargetPlatform.iOS;
+    const digits = [
+      LogicalKeyboardKey.digit1,
+      LogicalKeyboardKey.digit2,
+      LogicalKeyboardKey.digit3,
+      LogicalKeyboardKey.digit4,
+      LogicalKeyboardKey.digit5,
+    ];
+    final shortcuts = <ShortcutActivator, VoidCallback>{
+      for (var i = 0; i < destinations.length && i < digits.length; i++)
+        SingleActivator(digits[i], control: !mac, meta: mac): () => select(i),
+    };
+    return CallbackShortcuts(
+      bindings: shortcuts,
+      child: Focus(autofocus: true, child: _scaffold(context, size, tabs, destinations, alerts, mesh, select)),
+    );
+  }
+
+  Widget _scaffold(
+    BuildContext context,
+    WindowSizeClass size,
+    Widget tabs,
+    List<_Dest> destinations,
+    int alerts,
+    MeshState mesh,
+    void Function(int) select,
+  ) {
     return Scaffold(
       body: Column(
         children: [

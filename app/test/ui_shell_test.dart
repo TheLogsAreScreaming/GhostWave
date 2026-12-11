@@ -1,5 +1,7 @@
 // The adaptive shell: navigation chosen by window width, one header for the link state.
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ghostwave_app/main.dart';
@@ -58,6 +60,37 @@ void main() {
     await tester.tap(find.text('Status').last);
     await tester.pump();
     expect(tester.widget<NavigationRail>(find.byType(NavigationRail)).selectedIndex, 4);
+  });
+
+  testWidgets('Ctrl+1..5 switch tabs on a desktop window', (tester) async {
+    await _pumpAt(tester, const Size(1280, 800));
+    int selected() => tester.widget<NavigationRail>(find.byType(NavigationRail)).selectedIndex!;
+    for (final (key, tab) in [
+      (LogicalKeyboardKey.digit2, 1),
+      (LogicalKeyboardKey.digit5, 4),
+      (LogicalKeyboardKey.digit3, 2),
+      (LogicalKeyboardKey.digit1, 0),
+    ]) {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(key);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+      expect(selected(), tab);
+    }
+  });
+
+  testWidgets('Cmd+2 switches tabs on a Mac', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      await _pumpAt(tester, const Size(1280, 800));
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.digit2);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pump();
+      expect(tester.widget<NavigationRail>(find.byType(NavigationRail)).selectedIndex, 1);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
   });
 
   testWidgets('the link state shows once, as a word, and the header is one button', (tester) async {
