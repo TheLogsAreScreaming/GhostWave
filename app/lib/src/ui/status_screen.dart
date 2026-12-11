@@ -8,6 +8,7 @@ import '../app/mesh_controller.dart';
 import '../app/providers.dart';
 import '../gen/ghostwave.pb.dart' as pb;
 import 'transmit.dart';
+import 'mesh_health_screen.dart';
 import 'theme.dart';
 import 'field_tools_screen.dart';
 import 'my_radios_screen.dart';
@@ -69,6 +70,13 @@ class _StatusScreenState extends ConsumerState<StatusScreen> with WidgetsBinding
       appBar: AppBar(
         title: const Text('Node status'),
         actions: [
+          IconButton(
+            tooltip: 'Mesh health',
+            onPressed: () {
+              Navigator.push<void>(context, MaterialPageRoute(builder: (_) => const MeshHealthScreen()));
+            },
+            icon: const Icon(Icons.monitor_heart_outlined),
+          ),
           IconButton(
             tooltip: 'Field tests',
             onPressed: () {
