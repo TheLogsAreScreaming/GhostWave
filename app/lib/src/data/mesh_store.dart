@@ -254,7 +254,7 @@ class MeshStore {
 
   Future<void> _writeSealed(File target, String json, SecretKey key, String nodeHex) async {
     final tmp = File('${target.path}.tmp');
-    await tmp.writeAsBytes(await sealHistory(json, key, nodeHex), flush: true);
+    await tmp.writeAsBytes(await sealHistoryOffThread(json, key, nodeHex), flush: true);
     await tmp.rename(target.path);
   }
 
