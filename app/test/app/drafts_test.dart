@@ -43,11 +43,22 @@ void main() {
     }
   });
 
+  /// Waits (real time, up to 5 s) until [ok]: loading a history reads and
+  /// decrypts a file, which a fixed number of event-loop turns does not
+  /// always cover on a slow CI machine.
+  Future<void> until(bool Function() ok) async {
+    for (var i = 0; i < 500 && !ok(); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+  }
+
   Future<ProviderContainer> connected() async {
     final c = make();
     c.listen(meshProvider, (_, _) {});
     c.read(nodeLinkProvider).connect(answeringNode());
     await settle();
+    // drafts are filed under the radio, known once its history has loaded
+    await until(() => c.read(meshProvider).nodeId != null);
     return c;
   }
 
@@ -63,6 +74,7 @@ void main() {
 
     final again = await connected();
     addTearDown(again.dispose);
+    await until(() => again.read(meshProvider).drafts.isNotEmpty);
     expect(again.read(meshProvider).drafts, {ann: 'meet at the'});
   });
 
