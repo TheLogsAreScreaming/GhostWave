@@ -91,7 +91,9 @@ class _SosScreenState extends ConsumerState<SosScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final mesh = ref.watch(meshProvider);
+    // rebuild only when what this shows changes (alerts, names, our SOS), not on every mesh update
+    ref.watch(meshProvider.select((m) => (m.alerts, m.contacts, m.ownSos)));
+    final mesh = ref.read(meshProvider);
     final online = ref.watch(sessionProvider) != null;
     final own = mesh.ownSos;
     final scheme = Theme.of(context).colorScheme;
@@ -240,7 +242,9 @@ class AlertTile extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final mesh = ref.watch(meshProvider);
+    // rebuild only when what this shows changes (names and our position), not on every mesh update
+    ref.watch(meshProvider.select((m) => (m.contacts, m.ownPos)));
+    final mesh = ref.read(meshProvider);
     final units = ref.watch(unitsProvider);
     final a = alert;
     final own = mesh.ownPos;
@@ -597,7 +601,9 @@ class SosAlertBanner extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final mesh = ref.watch(meshProvider);
+    // rebuild only when what this shows changes (alerts and names), not on every mesh update
+    ref.watch(meshProvider.select((m) => (m.alerts, m.contacts)));
+    final mesh = ref.read(meshProvider);
     final alerts = mesh.activeAlerts;
     if (alerts.isEmpty) return const SizedBox.shrink();
     final a = alerts.first;

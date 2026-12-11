@@ -370,7 +370,13 @@ class _MapScreenState extends ConsumerState<MapScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final mesh = ref.watch(meshProvider);
+    // rebuild only when what this shows changes (pins, trails, waypoints), not on every mesh update
+    ref.watch(
+      meshProvider.select(
+        (m) => (m.nodeId, m.contacts, m.journal, m.messages, m.neighbors, m.ownPos, m.trails, m.waypoints),
+      ),
+    );
+    final mesh = ref.read(meshProvider);
     final traffic = ref.watch(trafficProvider);
     final trafficOn = traffic.on;
     final darkTiles = trafficOn && Theme.of(context).brightness == Brightness.dark;
