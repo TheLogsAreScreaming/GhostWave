@@ -29,6 +29,8 @@ class LookScreen extends ConsumerWidget {
     final notifier = ref.read(lookProvider.notifier);
     final text = Theme.of(context).textTheme;
     final night = look.theme == LookTheme.night;
+    final daylight = look.theme == LookTheme.daylight;
+    final solidOnly = night || daylight;
     final highContrast = MediaQuery.highContrastOf(context);
 
     String describe(LookTheme t) => switch (t) {
@@ -36,6 +38,7 @@ class LookScreen extends ConsumerWidget {
       LookTheme.seasonal => 'Now ${Season.of(now).label.toLowerCase()}. Changes by itself through the year.',
       LookTheme.colorBlind => 'Yellow, blue and orange that stay apart with common colour-vision differences',
       LookTheme.night => 'Dim red only, to keep your eyes used to the dark. Maps and photos turn red too.',
+      LookTheme.daylight => 'Dark text on white, for reading in bright sun',
     };
 
     return Scaffold(
@@ -79,7 +82,7 @@ class LookScreen extends ConsumerWidget {
                   ButtonSegment(value: LookBackdrop.photo, label: Text('Photo'), icon: Icon(Icons.image_outlined)),
                 ],
                 selected: {look.backdrop},
-                onSelectionChanged: night
+                onSelectionChanged: solidOnly
                     ? null
                     : (s) {
                         final b = s.first;
@@ -92,7 +95,7 @@ class LookScreen extends ConsumerWidget {
               ),
             ),
             const SizedBox(height: GwSpace.sm),
-            if (!night) ...[
+            if (!solidOnly) ...[
               ListTile(
                 leading: const Icon(Icons.add_photo_alternate_outlined),
                 title: Text(look.photoPath == null ? 'Choose a photo' : 'Choose a different photo'),
@@ -111,6 +114,8 @@ class LookScreen extends ConsumerWidget {
               child: Text(
                 night
                     ? 'Night vision always uses a black background.'
+                    : daylight
+                    ? 'Daylight always uses a plain white background.'
                     : highContrast
                     ? 'High contrast is on in your phone settings, so cards stay solid.'
                     : 'With a gradient or photo, cards turn to frosted glass.',

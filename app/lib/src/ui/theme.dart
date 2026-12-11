@@ -198,11 +198,11 @@ abstract final class GwText {
   static const TextStyle mono = TextStyle(fontFamily: GwFonts.mono, fontFeatures: [FontFeature.tabularFigures()]);
 }
 
-/// The app theme for [p] (dark only). With [glass], pages are see-through so
+/// The app theme for [p], light or dark as the palette is. With [glass], pages are see-through so
 /// a gradient or photo background shows, and cards and bars are frosted.
 ThemeData buildGhostWaveTheme([GwPalette p = GwPalette.stock, bool glass = false]) {
   final scheme = ColorScheme(
-    brightness: Brightness.dark,
+    brightness: p.isLight ? Brightness.light : Brightness.dark,
     primary: p.accent,
     onPrimary: p.onAccent,
     primaryContainer: p.accentContainer,

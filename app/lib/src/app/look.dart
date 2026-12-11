@@ -50,10 +50,10 @@ class LookSettings {
   /// chosen so switching back needs no new pick.
   final String? photoPath;
 
-  /// What actually shows: Night vision is always solid black, and Photo
-  /// without a photo falls back to the gradient.
+  /// What actually shows: Night vision and Daylight are always solid, and
+  /// Photo without a photo falls back to the gradient.
   LookBackdrop get effectiveBackdrop {
-    if (theme == LookTheme.night) return LookBackdrop.solid;
+    if (theme == LookTheme.night || theme == LookTheme.daylight) return LookBackdrop.solid;
     if (backdrop == LookBackdrop.photo && photoPath == null) return LookBackdrop.gradient;
     return backdrop;
   }
