@@ -82,11 +82,20 @@ class ChatScreen extends ConsumerStatefulWidget {
   /// The other node.
   final int peer;
 
+  /// How long typing must pause before the draft is saved. Saving rewrites
+  /// the encrypted history and updates the shared mesh state, so it must not
+  /// happen on every keystroke.
+  static const draftSaveDelay = Duration(milliseconds: 1500);
+
   @override
   ConsumerState<ChatScreen> createState() => _ChatScreenState();
 }
 
-class _ChatScreenState extends ConsumerState<ChatScreen> with ThreadJumper {
+class _ChatScreenState extends ConsumerState<ChatScreen> with ThreadJumper, WidgetsBindingObserver {
+  Timer? _draftTimer;
+  // read once here: ref may not be used in dispose, where the last save happens
+  late final MeshController _meshCtl;
+
   final TextEditingController _text = TextEditingController();
   final TextEditingController _search = TextEditingController();
   bool _searching = false;
@@ -99,7 +108,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with ThreadJumper {
   @override
   void initState() {
     super.initState();
+    _meshCtl = ref.read(meshProvider.notifier);
     _text.addListener(_onDraftChanged);
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) ref.read(meshProvider.notifier).markRead(widget.peer);
     });
@@ -108,7 +119,26 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with ThreadJumper {
   void _onDraftChanged() {
     if (!mounted || _restoringDraft) return;
     setState(() {});
-    if (_loadedNode != null) ref.read(meshProvider.notifier).setDraft(widget.peer, _text.text);
+    if (_loadedNode == null) return;
+    _draftTimer?.cancel();
+    _draftTimer = Timer(ChatScreen.draftSaveDelay, _saveDraft);
+  }
+
+  /// Saves the draft if a save is waiting. With [now], also writes the
+  /// history at once (leaving the chat, app going to the background).
+  void _saveDraft({bool now = false}) {
+    final waiting = _draftTimer != null;
+    _draftTimer?.cancel();
+    _draftTimer = null;
+    if (!waiting || _loadedNode == null) return;
+    _meshCtl.setDraft(widget.peer, _text.text);
+    if (now) _meshCtl.flush();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // the app may be stopped while in the background: keep what was typed
+    if (state != AppLifecycleState.resumed) _saveDraft(now: true);
   }
 
   void _restoreDraft(MeshState mesh) {
@@ -122,6 +152,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with ThreadJumper {
 
   @override
   void dispose() {
+    _saveDraft(now: true);
+    WidgetsBinding.instance.removeObserver(this);
     _composer.dispose();
     _search.dispose();
     _text.removeListener(_onDraftChanged);
