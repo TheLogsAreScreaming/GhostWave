@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ghostwave_app/src/data/history_crypto.dart';
 import 'package:ghostwave_app/src/data/mesh_store.dart';
@@ -19,6 +20,9 @@ class FlakyKeys extends MemoryHistoryKeys {
 }
 
 const _secret = 'meet at the north trailhead';
+
+/// The name a damaged history for [node] is set aside under.
+RegExp setAside(int node) => RegExp('^node_${node.toRadixString(16).padLeft(8, '0')}\\.gwh\\.\\d+\\.bad\$');
 
 StoredMesh _mesh(String text) => StoredMesh(
   messages: {
@@ -77,7 +81,7 @@ void main() {
     final loaded = await store.load(1);
     expect(loaded.messages, isEmpty);
     expect(loaded.problem, HistoryProblem.unreadable);
-    expect(names(), ['node_00000001.gwh.bad']);
+    expect(names(), [matches(setAside(1))]);
   });
 
   test('one node\'s file cannot stand in for another\'s', () async {
@@ -92,8 +96,37 @@ void main() {
     expect((await later.load(1)).problem, HistoryProblem.unreadable);
     await later.save(1, _mesh('new'));
     expect((await later.load(1)).messages[7]!.single.text, 'new');
-    expect(names(), containsAll(['node_00000001.gwh', 'node_00000001.gwh.bad']));
+    expect(names(), hasLength(2));
+    expect(names(), contains('node_00000001.gwh'));
+    expect(names(), contains(matches(setAside(1))));
   });
+
+  test('a second damaged file does not overwrite the first one set aside', () async {
+    for (var i = 0; i < 2; i++) {
+      await store.save(1, _mesh('try $i'));
+      final f = file('node_00000001.gwh');
+      final b = f.readAsBytesSync();
+      b[40] ^= 1;
+      f.writeAsBytesSync(b);
+      expect((await store.load(1)).problem, HistoryProblem.unreadable);
+      await Future<void>.delayed(const Duration(milliseconds: 5)); // distinct stamps
+    }
+    expect(names().where((n) => setAside(1).hasMatch(n)), hasLength(2));
+  });
+
+  test('a file that cannot be read just now is left alone and not overwritten', () async {
+    await store.save(1, _mesh(_secret));
+    final f = file('node_00000001.gwh');
+    final before = f.readAsBytesSync();
+    Process.runSync('chmod', ['000', f.path]);
+    addTearDown(() => Process.runSync('chmod', ['600', f.path]));
+    final loaded = await store.load(1);
+    expect(loaded.problem, HistoryProblem.locked);
+    await store.save(1, _mesh('would wipe it')).catchError((Object _) {});
+    Process.runSync('chmod', ['600', f.path]);
+    expect(f.readAsBytesSync(), before);
+    expect(names(), ['node_00000001.gwh'], reason: 'not set aside');
+  }, skip: Platform.isWindows ? 'chmod' : null);
 
   test('while the key is unavailable, nothing is overwritten', () async {
     await store.save(1, _mesh(_secret));
@@ -135,6 +168,45 @@ void main() {
     await store.replaceAll(all);
     expect(names(), ['node_00000001.gwh']);
     expect((await store.load(1)).messages[7]!.single.text, _secret);
+  });
+
+  test('a restore stopped mid-swap is finished on the next start', () async {
+    await store.save(1, _mesh('old'));
+    final all = {'00000002': (await MeshStore(dir, keys).exportAll())['00000001']!};
+    // what replaceAll leaves if the app stops after staging, before the swap
+    final staging = Directory('${dir.path}/restore_staging')..createSync();
+    final key = SecretKey(base64Decode((await keys.read())!));
+    File('${staging.path}/node_00000002.gwh')
+        .writeAsBytesSync(await sealHistory(jsonEncode(all['00000002']), key, '00000002'));
+    File('${staging.path}/complete').writeAsStringSync('');
+    final next = MeshStore(dir, keys);
+    expect((await next.load(2)).messages[7]!.single.text, 'old');
+    expect(names(), ['node_00000002.gwh']);
+  });
+
+  test('an incomplete staged restore is dropped and the old chats stay', () async {
+    await store.save(1, _mesh(_secret));
+    final staging = Directory('${dir.path}/restore_staging')..createSync();
+    File('${staging.path}/node_00000002.gwh').writeAsStringSync('half');
+    final next = MeshStore(dir, keys);
+    expect((await next.load(1)).messages[7]!.single.text, _secret);
+    expect(names(), ['node_00000001.gwh']);
+  });
+
+  test('restoring keeps files that were set aside as damaged', () async {
+    await store.save(1, _mesh(_secret));
+    final all = await store.exportAll();
+    file('node_00000009.gwh.123.bad').writeAsStringSync('sealed damaged');
+    await store.replaceAll(all);
+    expect(names(), ['node_00000001.gwh', 'node_00000009.gwh.123.bad']);
+  });
+
+  test('forgetting a radio deletes its set-aside files too', () async {
+    await store.save(1, _mesh(_secret));
+    file('node_00000001.gwh.1.bad').writeAsStringSync('x');
+    file('node_00000002.gwh.1.bad').writeAsStringSync('y');
+    await store.delete(1);
+    expect(names(), ['node_00000002.gwh.1.bad']);
   });
 
   test('reset deletes the files and the key', () async {

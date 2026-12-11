@@ -4,6 +4,7 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
 
@@ -37,12 +38,17 @@ enum HistoryProblem {
   /// It loaded, or there was none.
   none,
 
-  /// The phone did not release the key. The file is untouched and new changes
-  /// are not saved, so a later start can still open it.
+  /// The phone did not release the key, or the file could not be read just
+  /// now. The file is untouched and new changes are not saved, so a later
+  /// start can still open it.
   locked,
 
   /// The file is damaged, or the key that sealed it is gone. It was set aside.
   unreadable,
+
+  /// Changes keep failing to save (the phone may be out of space). They are
+  /// kept while the app runs and saved as soon as a save works again.
+  notSaving,
 }
 
 /// Telemetry readings from [toJson]'s `telemetry`; anything malformed is dropped.
@@ -294,12 +300,46 @@ class MeshStore {
       await File('${staging.path}/node_${e.key}.gwh')
           .writeAsBytes(await sealHistory(jsonEncode(e.value), key, e.key), flush: true);
     }
-    await _deleteFiles();
+    // From here the staged set is complete: if the app stops during the swap,
+    // the next start finishes it instead of leaving half the old data.
+    await File('${staging.path}/$_stagedComplete').writeAsString('', flush: true);
+    await _finishRestore(staging);
+  }
+
+  static const _stagedComplete = 'complete';
+
+  /// Swaps a complete staged restore in: old histories out (set-aside damaged
+  /// files stay), staged ones in.
+  Future<void> _finishRestore(Directory staging) async {
+    await _deleteFiles(keepSetAside: true);
     _blocked.clear();
     for (final f in staging.listSync().whereType<File>()) {
-      await f.rename('${dir.path}/${f.uri.pathSegments.last}');
+      final name = f.uri.pathSegments.last;
+      if (name.startsWith('node_')) await f.rename('${dir.path}/$name');
     }
-    await staging.delete();
+    await staging.delete(recursive: true);
+  }
+
+  bool _recovered = false;
+
+  /// Deals with a restore the app was stopped in the middle of: a complete
+  /// staged set is swapped in, an incomplete one is dropped (the old
+  /// histories were not touched yet).
+  Future<void> _recoverRestore() async {
+    if (_recovered) return;
+    _recovered = true;
+    final staging = Directory('${dir.path}/restore_staging');
+    try {
+      if (!staging.existsSync()) return;
+      if (File('${staging.path}/$_stagedComplete').existsSync()) {
+        await _finishRestore(staging);
+      } else {
+        await staging.delete(recursive: true);
+      }
+    } on FileSystemException {
+      // try again on the next start
+      _recovered = false;
+    }
   }
 
   /// Deletes every saved history and the key (app data reset). A later save
@@ -321,16 +361,24 @@ class MeshStore {
     await idle;
     _blocked.remove(nodeId);
     final f = _file(nodeId);
-    for (final g in [f, File('${f.path}.tmp'), File('${f.path}.bad')]) {
+    for (final g in [f, File('${f.path}.tmp')]) {
       if (g.existsSync()) await g.delete();
+    }
+    if (dir.existsSync()) {
+      final prefix = '${f.uri.pathSegments.last}.';
+      for (final g in dir.listSync().whereType<File>()) {
+        final name = g.uri.pathSegments.last;
+        if (name.startsWith(prefix) && name.endsWith('.bad')) await g.delete();
+      }
     }
   }
 
-  Future<void> _deleteFiles() async {
+  Future<void> _deleteFiles({bool keepSetAside = false}) async {
     await _queue.catchError((Object _) {});
     if (!dir.existsSync()) return;
     for (final f in dir.listSync()) {
       final name = f.uri.pathSegments.isEmpty ? '' : f.uri.pathSegments.last;
+      if (keepSetAside && name.endsWith('.bad')) continue;
       if (f is File && name.startsWith('node_')) await f.delete();
     }
   }
@@ -340,6 +388,7 @@ class MeshStore {
   Future<StoredMesh> load(int nodeId) async {
     // a save still being written (switching radios away and back) must land first
     await idle;
+    await _recoverRestore();
     final SecretKey key;
     try {
       key = await _ready();
@@ -349,15 +398,25 @@ class MeshStore {
     }
     _blocked.remove(nodeId);
     final f = _file(nodeId);
+    final Uint8List bytes;
     try {
       if (!f.existsSync()) return const StoredMesh();
-      final text = await openHistory(await f.readAsBytes(), key, nodeIdHex(nodeId));
+      bytes = await f.readAsBytes();
+    } on FileSystemException {
+      // could not read it just now: the file may be fine, so leave it alone
+      // and don't let a save overwrite it with an empty history
+      _blocked.add(nodeId);
+      return const StoredMesh(problem: HistoryProblem.locked);
+    }
+    try {
+      final text = await openHistory(bytes, key, nodeIdHex(nodeId));
       final j = jsonDecode(text);
       return StoredMesh.fromJson((j as Map<Object?, Object?>).cast<String, Object?>());
     } on Object {
-      // a damaged file must not stop the app; keep it aside (it stays sealed)
+      // damaged (or sealed with a lost key): it must not stop the app; keep it
+      // aside, still sealed, under a name no later one overwrites
       try {
-        await f.rename('${f.path}.bad');
+        await f.rename('${f.path}.${DateTime.now().millisecondsSinceEpoch}.bad');
       } on FileSystemException {
         // ignore
       }

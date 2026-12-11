@@ -329,11 +329,14 @@ class _HistoryProblemNotice extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final text = switch (problem) {
       HistoryProblem.locked =>
-        "Saved chats for this node can't be opened right now: this phone didn't release the key. "
+        "Saved chats for this node can't be opened right now. "
             "Nothing was deleted. New messages won't be saved until you restart the app.",
       HistoryProblem.unreadable =>
         "Saved chats for this node couldn't be read, so this list starts empty. "
             'If you have a backup, you can restore it in Settings.',
+      HistoryProblem.notSaving =>
+        "New messages aren't being saved: this phone may be out of space. "
+            "They stay here while the app is open. Free some space and they'll be saved.",
       HistoryProblem.none => '',
     };
     return Container(
