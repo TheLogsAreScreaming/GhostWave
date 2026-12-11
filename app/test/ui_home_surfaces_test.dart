@@ -12,7 +12,9 @@ import 'package:ghostwave_app/src/app/home_surfaces.dart';
 import 'package:ghostwave_app/src/app/mesh_controller.dart';
 import 'package:ghostwave_app/src/app/providers.dart';
 import 'package:ghostwave_app/src/data/models.dart';
+import 'package:ghostwave_app/src/link/contact_card.dart';
 import 'package:ghostwave_app/src/ui/privacy_screen.dart';
+import 'package:ghostwave_app/src/ui/sos_screen.dart';
 import 'package:ghostwave_app/src/ui/theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -20,13 +22,29 @@ import 'link/fake_node.dart';
 
 class FakeSurfaces implements HomeSurfacesPlatform {
   final StreamController<LaunchAction> launches = StreamController<LaunchAction>.broadcast();
+  final StreamController<String> cards = StreamController<String>.broadcast();
   final List<WidgetText> shown = <WidgetText>[];
 
   @override
   Stream<LaunchAction> get actions => launches.stream;
 
   @override
+  Stream<String> get cardLinks => cards.stream;
+
+  @override
   Future<void> showOnWidget(WidgetText text) async => shown.add(text);
+
+  SosTileOffer tileAnswer = SosTileOffer.added;
+  int tileOffers = 0;
+
+  @override
+  bool get hasSosTile => true;
+
+  @override
+  Future<SosTileOffer> offerSosTile() async {
+    tileOffers++;
+    return tileAnswer;
+  }
 }
 
 Future<FakeSurfaces> _pumpApp(WidgetTester tester) async {
@@ -81,6 +99,80 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Trip & check-ins'), findsNothing, reason: 'the trip page was closed');
     expect(find.text('Chats'), findsWidgets);
+  });
+
+  testWidgets('the SOS screen offers the Quick Settings tile and says how it went', (tester) async {
+    final s = await _pumpApp(tester);
+    s.launches.add(LaunchAction.sos);
+    await tester.pumpAndSettle();
+    final button = find.text('Add SOS to Quick Settings');
+    await tester.scrollUntilVisible(button, 200, scrollable: find.byType(Scrollable).last);
+    await tester.drag(find.byType(Scrollable).last, const Offset(0, -300));
+    await tester.pumpAndSettle();
+    await tester.tap(button);
+    await tester.pump();
+    await tester.pump();
+    expect(s.tileOffers, 1);
+    expect(find.textContaining('Added. Pull down'), findsOneWidget);
+    expect(find.textContaining('hold for 3 seconds'), findsWidgets, reason: 'offering the tile sends nothing');
+  });
+
+  test('tile answers from Android and what the user is told', () {
+    expect(sosTileOfferNamed('added'), SosTileOffer.added);
+    expect(sosTileOfferNamed('already'), SosTileOffer.already);
+    expect(sosTileOfferNamed('declined'), SosTileOffer.declined);
+    expect(sosTileOfferNamed('manual'), SosTileOffer.manual);
+    expect(sosTileOfferNamed(null), SosTileOffer.manual);
+    for (final r in SosTileOffer.values) {
+      expect(sosTileOfferMessage(r), isNotEmpty);
+    }
+    expect(sosTileOfferMessage(SosTileOffer.manual), contains('Edit'));
+  });
+
+  test('Android: the SOS tile only the system can bind, and it only opens the SOS screen', () {
+    final manifest = File('android/app/src/main/AndroidManifest.xml').readAsStringSync();
+    expect(
+      RegExp(r'android:name="\.SosTileService"[^>]*android:permission="android\.permission\.BIND_QUICK_SETTINGS_TILE"')
+          .hasMatch(manifest),
+      isTrue,
+    );
+    expect(manifest, contains('android.service.quicksettings.action.QS_TILE'));
+    final tile = File('android/app/src/main/kotlin/org/ghostwave/ghostwave_app/SosTileService.kt').readAsStringSync();
+    expect(tile, contains('HomeSurfaces.openIntent(this, "sos")'));
+    expect(tile, isNot(contains('MethodChannel')), reason: 'the tile cannot reach the radio');
+    expect(tile, contains('unlockAndRun'), reason: 'a locked phone asks for the unlock first');
+  });
+
+  test('only ghostwave card links of a sane length are taken', () {
+    expect(cardLinkOf('card:ghostwave:1a2b3c4d:${'0' * 64}'), 'ghostwave:1a2b3c4d:${'0' * 64}');
+    expect(cardLinkOf('card:GhostWave-CH:crew:${'0' * 64}'), 'GhostWave-CH:crew:${'0' * 64}');
+    expect(cardLinkOf('card:https://example.com'), isNull);
+    expect(cardLinkOf('card:ghostwave:${'a' * 600}'), isNull);
+    expect(cardLinkOf('card:'), isNull);
+    expect(cardLinkOf('sos'), isNull);
+    expect(cardLinkOf(null), isNull);
+  });
+
+  testWidgets('a tapped card link asks before adding or joining', (tester) async {
+    final s = await _pumpApp(tester);
+    final contact = ContactCard(nodeId: 0x0A0B0C0D, ed25519Pub: Uint8List.fromList(List.filled(32, 9)), name: 'Trail');
+    s.cards.add(contact.encode());
+    await tester.pumpAndSettle();
+    expect(find.text('Add contact?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.text('Add contact or channel'), findsOneWidget, reason: 'nothing added; the screen stays');
+
+    final channel = ChannelCard(name: 'crew', psk: Uint8List.fromList(List.filled(32, 3)));
+    s.cards.add(channel.encode());
+    await tester.pumpAndSettle();
+    expect(find.text('Join #crew?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    s.cards.add('ghostwave:not-a-card');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Not a GhostWave'), findsOneWidget, reason: 'a bad link only shows an error');
   });
 
   testWidgets('Privacy & data: delete chat history asks first and keeps contacts', (tester) async {

@@ -12,6 +12,7 @@ import '../app/mesh_controller.dart';
 import '../app/preferences.dart';
 import '../app/providers.dart';
 import '../link/node_link.dart';
+import 'add_contact_screen.dart';
 import 'background_setup_screen.dart';
 import 'contacts_screen.dart';
 import 'map_screen.dart';
@@ -37,6 +38,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   static const _sosTab = 2;
   StreamSubscription<int>? _sosTaps;
   StreamSubscription<LaunchAction>? _launches;
+  StreamSubscription<String>? _cardLinks;
   static const _chatsTab = 0;
   static const _statusTab = 4;
   int _tab = 0;
@@ -51,6 +53,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _askNotificationsOnce());
     _sosTaps = LocalMeshAlerts.sosTaps.listen(_openSos);
     _launches = ref.read(homeSurfacesProvider).actions.listen(_openLaunch);
+    _cardLinks = ref.read(homeSurfacesProvider).cardLinks.listen(_openCardLink);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       if (ref.read(nodeLinkProvider).state case final LinkNeedsPin s) unawaited(askForPin(context, ref, s));
@@ -61,11 +64,27 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   void dispose() {
     unawaited(_sosTaps?.cancel());
     unawaited(_launches?.cancel());
+    unawaited(_cardLinks?.cancel());
     super.dispose();
   }
 
   /// An app-icon shortcut or the widget: open the place. Never sends anything;
   /// an SOS still needs the hold.
+  /// A card link from another app: the Add or Join confirmation, on the Chats tab.
+  void _openCardLink(String link) {
+    if (!mounted) return;
+    Navigator.of(context).popUntil((r) => r.isFirst);
+    setState(() => _tab = _chatsTab);
+    final channel = link.toLowerCase().startsWith('ghostwave-ch:');
+    unawaited(
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => AddContactScreen(channelsFirst: channel, initialCard: link),
+        ),
+      ),
+    );
+  }
+
   void _openLaunch(LaunchAction a) {
     if (!mounted) return;
     Navigator.of(context).popUntil((r) => r.isFirst);
