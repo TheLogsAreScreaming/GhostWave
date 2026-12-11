@@ -94,6 +94,15 @@ const List<Duration> kReconnectBackoff = <Duration>[
   Duration(seconds: 20),
 ];
 
+/// In the background, once reconnecting has failed for this long, retries
+/// slow down to [kBackgroundSlowRetry]: each attempt wakes the radio (a
+/// Bluetooth connect or a socket), and a node that has been gone this long is
+/// usually out of range or off. Coming back to the app retries at once.
+const Duration kSlowRetryAfter = Duration(minutes: 5);
+
+/// The retry delay in the background after [kSlowRetryAfter].
+const Duration kBackgroundSlowRetry = Duration(seconds: 60);
+
 /// How often a live link is checked with a `GetStatus` ping.
 const Duration kHeartbeatEvery = Duration(seconds: 15);
 
@@ -114,7 +123,24 @@ class NodeLink {
     this.backoff = kReconnectBackoff,
     this.heartbeatEvery = kHeartbeatEvery,
     this.heartbeatTimeout = kHeartbeatTimeout,
-  });
+    this.slowRetryAfter = kSlowRetryAfter,
+    this.backgroundSlowRetry = kBackgroundSlowRetry,
+    DateTime Function()? clock,
+  }) : _now = clock ?? DateTime.now;
+
+  /// See [kSlowRetryAfter].
+  final Duration slowRetryAfter;
+
+  /// See [kBackgroundSlowRetry].
+  final Duration backgroundSlowRetry;
+
+  final DateTime Function() _now;
+
+  /// The app is in the background: long outages retry less often.
+  bool inBackground = false;
+
+  /// When reconnecting started failing; null while up or not trying.
+  DateTime? _failingSince;
 
   /// The saved PIN for a target, if any.
   Future<String?> Function(String target)? pinFor;
@@ -169,6 +195,7 @@ class NodeLink {
 
   /// Connects to [transport] (dropping any current link) and keeps it up.
   void connect(Transport transport) {
+    _failingSince = null;
     _stopCurrent();
     _transport = transport;
     unawaited(_attempt(++_generation, 1));
@@ -207,6 +234,7 @@ class NodeLink {
 
   /// Drops the link and stops reconnecting.
   void disconnect() {
+    _failingSince = null;
     _stopCurrent();
     _transport = null;
     _generation++;
@@ -248,6 +276,7 @@ class NodeLink {
         return;
       }
       _lastRoundTrip = null;
+      _failingSince = null;
       _set(LinkUp(t.label, info, s));
       final live = s;
       _heartbeat?.cancel();
@@ -313,7 +342,11 @@ class NodeLink {
   void _scheduleRetry(int gen, int attempt, String reason) {
     final t = _transport;
     if (t == null) return;
-    final delay = backoff[(attempt - 1).clamp(0, backoff.length - 1)];
+    final since = _failingSince ??= _now();
+    var delay = backoff[(attempt - 1).clamp(0, backoff.length - 1)];
+    if (inBackground && _now().difference(since) >= slowRetryAfter && delay < backgroundSlowRetry) {
+      delay = backgroundSlowRetry;
+    }
     _set(LinkWaiting(t.label, reason, delay));
     _retry = Timer(delay, () => unawaited(_attempt(gen, attempt)));
   }

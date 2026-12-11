@@ -107,6 +107,7 @@ final nodeLinkProvider = Provider<NodeLink>((ref) {
   link
     ..pinFor = pins.read
     ..onBadPin = pins.delete;
+  ref.listen(appForegroundProvider, (_, fg) => link.inBackground = !fg, fireImmediately: true);
   ref.onDispose(link.dispose);
   return link;
 });
