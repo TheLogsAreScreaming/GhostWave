@@ -5,6 +5,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ghostwave_app/src/app/backup.dart';
+import 'package:ghostwave_app/src/app/coverage.dart';
+import 'package:ghostwave_app/src/app/field_reports_controller.dart';
+import 'package:ghostwave_app/src/app/sarneg_controller.dart';
+import 'package:ghostwave_app/src/data/field_reports.dart';
 import 'package:ghostwave_app/src/app/mesh_controller.dart';
 import 'package:ghostwave_app/src/app/providers.dart';
 import 'package:ghostwave_app/src/data/backup_codec.dart';
@@ -41,12 +45,18 @@ void main() {
   late FakeFiles files;
   late MemoryPinStore pins;
   late MeshStore store;
+  late MemorySarnegStore sarneg;
+  late FieldReportStore reports;
+  late CoverageStore walks;
 
   setUp(() async {
     dir = await Directory.systemTemp.createTemp('gwapp-backup.');
     files = FakeFiles();
     pins = MemoryPinStore();
     store = MeshStore(dir, testHistoryKeys);
+    sarneg = MemorySarnegStore();
+    reports = FieldReportStore(dir);
+    walks = CoverageStore(dir);
   });
   tearDown(() async {
     if (dir.existsSync()) await dir.delete(recursive: true);
@@ -61,6 +71,9 @@ void main() {
         meshStoreProvider.overrideWithValue(store),
         pinStoreProvider.overrideWithValue(pins),
         backupFilesProvider.overrideWithValue(files),
+        sarnegStoreProvider.overrideWithValue(sarneg),
+        fieldReportStoreProvider.overrideWithValue(reports),
+        coverageStoreProvider.overrideWithValue(walks),
         backupKdfProvider.overrideWithValue(const BackupKdf(memoryKiB: 64, iterations: 1, parallelism: 1)),
       ],
     );
@@ -109,7 +122,83 @@ void main() {
     final b = c.read(backupProvider);
     await b.create(pass);
     final data = await b.read(files.saved!, pass);
-    expect(data.toJson().keys, unorderedEquals(['payloadVersion', 'prefs', 'pins', 'nodes']));
+    expect(
+      data.toJson().keys,
+      unorderedEquals(['payloadVersion', 'prefs', 'pins', 'nodes', 'sarneg', 'fieldReports', 'coverageWalks']),
+    );
+  });
+
+  test('the trip plan, look, alerts, SARNEG words, field tests and walks come back too', () async {
+    final c = await container({
+      'trip_plan_v1': '{"contacts":[]}',
+      'look_theme': 'night',
+      'look_backdrop': 'gradient',
+      'stale_after_minutes': 90,
+      'ignored_nodes': '["55667788"]',
+      'alert_quiet': false,
+    });
+    await sarneg.write('{"words":["alpha"]}');
+    await reports.save([FieldReport.start(DateTime.utc(2026, 12, 1), name: 'Ridge road')]);
+    final t0 = DateTime.utc(2026, 12, 2);
+    await walks.save([CoverageWalk(id: 'w1', dest: 0x55667788, startedAt: t0, intervalS: 30)]);
+    final b = c.read(backupProvider);
+    await b.create(pass);
+
+    // everything changes after the backup
+    final prefs = c.read(sharedPrefsProvider);
+    await prefs.setString('look_theme', 'day');
+    await prefs.setInt('stale_after_minutes', 15);
+    await prefs.remove('trip_plan_v1');
+    await prefs.setBool('alert_quiet', true);
+    await sarneg.clear();
+    await reports.save([]);
+    await walks.save([]);
+
+    await b.restore(await b.read(files.saved!, pass));
+
+    expect(prefs.getString('trip_plan_v1'), '{"contacts":[]}');
+    expect(prefs.getString('look_theme'), 'night');
+    expect(prefs.getString('look_backdrop'), 'gradient');
+    expect(prefs.getInt('stale_after_minutes'), 90);
+    expect(prefs.getString('ignored_nodes'), '["55667788"]');
+    expect(prefs.getBool('alert_quiet'), isFalse);
+    expect(sarneg.value, '{"words":["alpha"]}');
+    expect((await reports.load()).$1.single.name, 'Ridge road');
+    expect((await walks.load()).single.id, 'w1');
+  });
+
+  test('a photo background is not restored: the photo is not in the backup', () async {
+    final c = await container({'look_backdrop': 'photo', 'look_photo': '/somewhere/bg.jpg'});
+    final b = c.read(backupProvider);
+    await b.create(pass);
+    final data = await b.read(files.saved!, pass);
+    expect(data.prefs.containsKey('look_backdrop'), isFalse);
+    expect(data.prefs.containsKey('look_photo'), isFalse);
+  });
+
+  test('a backup made before these sections existed leaves them as they are', () async {
+    final c = await container({});
+    await sarneg.write('{"words":["kept"]}');
+    await reports.save([FieldReport.start(DateTime.utc(2026), name: 'Kept')]);
+    final old = BackupData.parse({
+      'prefs': <String, Object?>{},
+      'pins': <String, Object?>{},
+      'nodes': <String, Object?>{},
+    });
+    expect(old.sarneg, isNull);
+    expect(old.fieldReports, isNull);
+    await c.read(backupProvider).restore(old);
+    expect(sarneg.value, '{"words":["kept"]}');
+    expect((await reports.load()).$1.single.name, 'Kept');
+  });
+
+  test('a backup with no SARNEG words clears the ones on this phone', () async {
+    final c = await container({});
+    final b = c.read(backupProvider);
+    await b.create(pass); // none set
+    await sarneg.write('{"words":["later"]}');
+    await b.restore(await b.read(files.saved!, pass));
+    expect(sarneg.value, isNull);
   });
 
   test('a wrong passphrase changes nothing', () async {
@@ -136,6 +225,17 @@ void main() {
     test('unknown prefs are ignored', () {
       final j = good()..['prefs'] = {'background_link': true, 'units': 'metric'};
       expect(BackupData.parse(j).prefs, {'units': 'metric'});
+    });
+    test('a malformed field test', () {
+      final j = good()
+        ..['fieldReports'] = [
+          <String, Object?>{'id': 'nope'},
+        ];
+      expect(() => BackupData.parse(j), throwsA(isA<BackupBadFile>()));
+    });
+    test('a malformed coverage walk', () {
+      final j = good()..['coverageWalks'] = ['not a walk'];
+      expect(() => BackupData.parse(j), throwsA(isA<BackupBadFile>()));
     });
     test('missing section', () {
       expect(() => BackupData.parse({'prefs': <String, Object?>{}}), throwsA(isA<BackupBadFile>()));
