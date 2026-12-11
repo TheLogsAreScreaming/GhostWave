@@ -123,6 +123,8 @@ jobs:
     env:
       # true when the dev signing secrets are available (not on fork PRs)
       HAS_DEV_KEY: ${{ secrets.ANDROID_DEV_KEYSTORE_B64 != '' }}
+      # true once the owner has added a Google Play upload key (see app/README.md)
+      HAS_UPLOAD_KEY: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_B64 != '' }}
       # SHA-256 of the dev signing certificate (public; see app/README.md)
       DEV_CERT_SHA256: a2b5618f5364b9fb018ca85220f4afe5ec824264a48ce8d1d7fa63ba2e7da9ae
     steps:
@@ -201,7 +203,17 @@ jobs:
         env:
           GW_DEV_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_DEV_KEYSTORE_PASSWORD }}
           GW_DEV_KEY_ALIAS: ${{ secrets.ANDROID_DEV_KEY_ALIAS }}
-        run: flutter build appbundle --release --split-debug-info=build/symbols --build-name ${{ needs.version.outputs.name }} --build-number ${{ github.run_number }} --dart-define=GW_COMMIT=${{ github.sha }}
+          UPLOAD_KEYSTORE_B64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_B64 }}
+          GW_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD }}
+          GW_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS }}
+        run: |
+          if [ "$HAS_UPLOAD_KEY" = "true" ]; then
+            echo "$UPLOAD_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/upload-keystore.p12"
+            export GW_UPLOAD_KEYSTORE="$RUNNER_TEMP/upload-keystore.p12"
+          else
+            echo "::notice::No Play upload key yet: the app bundle is signed like the APK, for testing only, not for upload"
+          fi
+          flutter build appbundle --release --split-debug-info=build/symbols --build-name ${{ needs.version.outputs.name }} --build-number ${{ github.run_number }} --dart-define=GW_COMMIT=${{ github.sha }}
       - name: Check and name the app bundle
         run: |
           aab=build/app/outputs/bundle/release/app-release.aab
@@ -209,8 +221,15 @@ jobs:
           if [ -z "$got" ] || [ "$(echo "$got" | wc -l)" -ne 1 ]; then
             echo "::error::could not read one signer certificate from the app bundle"; exit 1
           fi
-          if [ "$HAS_DEV_KEY" = "true" ] && [ "$got" != "$DEV_CERT_SHA256" ]; then
-            echo "::error::app bundle signed with $got, expected the dev key $DEV_CERT_SHA256"; exit 1
+          if [ "$HAS_UPLOAD_KEY" = "true" ]; then
+            # the dev key must never reach the store
+            if [ "$got" = "$DEV_CERT_SHA256" ]; then echo "::error::app bundle signed with the dev key, not the upload key"; exit 1; fi
+            signer="the Play upload key ($got)"
+          elif [ "$HAS_DEV_KEY" = "true" ]; then
+            if [ "$got" != "$DEV_CERT_SHA256" ]; then echo "::error::app bundle signed with $got, expected the dev key $DEV_CERT_SHA256"; exit 1; fi
+            signer="the dev key: testing only, not for Play upload"
+          else
+            signer="a throwaway debug key: testing only"
           fi
           # every ABI Play serves must be in it
           for abi in arm64-v8a armeabi-v7a x86_64; do
@@ -222,6 +241,7 @@ jobs:
           (cd build/symbols && zip -qr "../../out/$name-symbols.zip" .)
           {
             echo "### App bundle built (Google Play)"
+            echo "Signed with $signer"
             echo '```'
             ls -l out/*.aab out/*-symbols.zip
             sha256sum out/*.aab

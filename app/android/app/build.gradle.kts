@@ -9,6 +9,10 @@ plugins {
 // back to the throwaway debug key. This is a dev key, not for store releases.
 val devKeystore: String? = System.getenv("GW_DEV_KEYSTORE")?.takeIf { it.isNotBlank() }
 
+// Google Play upload key: set only for the Play app bundle, once the owner has
+// made one (GW_UPLOAD_KEYSTORE*, PKCS12, one password). It wins over the dev key.
+val uploadKeystore: String? = System.getenv("GW_UPLOAD_KEYSTORE")?.takeIf { it.isNotBlank() }
+
 android {
     namespace = "org.ghostwave.ghostwave_app"
     compileSdk = flutter.compileSdkVersion
@@ -47,11 +51,26 @@ android {
                 keyPassword = System.getenv("GW_DEV_KEYSTORE_PASSWORD")
             }
         }
+        if (uploadKeystore != null) {
+            create("upload") {
+                storeFile = file(uploadKeystore)
+                storeType = "pkcs12"
+                storePassword = System.getenv("GW_UPLOAD_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("GW_UPLOAD_KEY_ALIAS")
+                keyPassword = System.getenv("GW_UPLOAD_KEYSTORE_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
         release {
-            signingConfig = signingConfigs.getByName(if (devKeystore != null) "dev" else "debug")
+            signingConfig = signingConfigs.getByName(
+                when {
+                    uploadKeystore != null -> "upload"
+                    devKeystore != null -> "dev"
+                    else -> "debug"
+                },
+            )
         }
     }
 }
