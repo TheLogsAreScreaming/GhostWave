@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ghostwave_app/src/data/history_crypto.dart';
 import 'package:ghostwave_app/src/data/mesh_store.dart';
@@ -49,6 +50,24 @@ void main() {
     final loaded = await MeshStore(dir, keys).load(1);
     expect(loaded.messages[7]!.single.text, _secret);
     expect(loaded.problem, HistoryProblem.none);
+  });
+
+  test('a long history is sealed off the UI thread and reads back the same', () async {
+    final long = 'x' * (kSealOffThreadChars + 10);
+    await store.save(42, _mesh(long));
+    final raw = file('node_0000002a.gwh').readAsBytesSync();
+    expect(latin1.decode(raw), isNot(contains('xxxxxxxx')), reason: 'sealed');
+    final reopened = await MeshStore(dir, keys).load(42);
+    expect(reopened.messages[7]!.single.text, long);
+  });
+
+  test('off-thread and inline sealing produce the same format', () async {
+    final key = SecretKey(List<int>.generate(32, (i) => i));
+    final json = jsonEncode({'t': 'y' * (kSealOffThreadChars + 1)});
+    final sealed = await sealHistoryOffThread(json, key, '0000002a');
+    expect(await openHistory(sealed, key, '0000002a'), json);
+    final small = await sealHistoryOffThread('{}', key, '0000002a');
+    expect(await openHistory(small, key, '0000002a'), '{}');
   });
 
   test('two saves of the same data use different nonces', () async {

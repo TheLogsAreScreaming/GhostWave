@@ -7,6 +7,7 @@
 library;
 
 import 'dart:convert';
+import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -119,6 +120,19 @@ Future<Uint8List> sealHistory(String json, SecretKey key, String nodeHex) async 
         ..add(box.cipherText)
         ..add(box.mac.bytes))
       .takeBytes();
+}
+
+/// Histories at least this long (UTF-16 code units of JSON) are sealed on a
+/// background isolate. Encryption here is pure Dart, so a long history would
+/// otherwise stall the UI on every save; below this, starting an isolate
+/// costs more than it saves.
+const int kSealOffThreadChars = 64 * 1024;
+
+/// [sealHistory], on a background isolate when [json] is long.
+Future<Uint8List> sealHistoryOffThread(String json, SecretKey key, String nodeHex) async {
+  if (json.length < kSealOffThreadChars) return sealHistory(json, key, nodeHex);
+  final raw = await key.extractBytes(); // plain bytes cross isolates; key objects may not
+  return Isolate.run(() => sealHistory(json, SecretKey(raw), nodeHex));
 }
 
 /// Opens a file from [sealHistory]. Throws [FormatException] if it is not one,
