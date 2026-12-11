@@ -8,9 +8,14 @@ import '../map/offline_maps.dart';
 /// Uses a tile from a saved offline region when there is one, and the network
 /// otherwise.
 class OfflineFirstTileProvider extends TileProvider {
-  /// Creates a provider reading [regions] from [store].
-  factory OfflineFirstTileProvider({required OfflineStore? store, required List<OfflineRegion> regions}) {
-    final headers = <String, String>{'User-Agent': kTileUserAgent};
+  /// Creates a provider reading [regions] from [store], naming the app to tile
+  /// servers with [userAgent].
+  factory OfflineFirstTileProvider({
+    required OfflineStore? store,
+    required List<OfflineRegion> regions,
+    required String userAgent,
+  }) {
+    final headers = <String, String>{'User-Agent': userAgent};
     return OfflineFirstTileProvider._(store, regions, headers, NetworkTileProvider(headers: headers));
   }
 
