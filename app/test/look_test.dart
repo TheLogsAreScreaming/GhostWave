@@ -107,8 +107,8 @@ void main() {
         expect(p.gradient, hasLength(3));
       });
 
-      // Night vision never shows a gradient or photo
-      if (!p.redOnly) {
+      // Night vision and Daylight never show a gradient or photo
+      if (!p.solidOnly) {
         test('${p.name}: frosted cards stay readable over any photo', () {
           // worst cases: a white or a black photo under the scrim
           for (final photo in [Colors.white, Colors.black]) {
@@ -121,6 +121,24 @@ void main() {
         });
       }
     }
+
+    test('daylight: a light theme, high contrast, always on a solid page', () {
+      const p = GwPalette.daylight;
+      expect(p.isLight, isTrue);
+      expect(GwPalette.stock.isLight, isFalse);
+      expect(buildGhostWaveTheme(p).brightness, Brightness.light);
+      expect(buildGhostWaveTheme().brightness, Brightness.dark);
+      expect(GwPalette.forTheme(LookTheme.daylight, DateTime(2026)), same(p));
+      // stricter than AA for the main pairs: readable in direct sun
+      for (final bg in [p.background, p.surface1, p.surface2]) {
+        expect(contrast(p.text, bg), greaterThanOrEqualTo(12), reason: 'text');
+        expect(contrast(p.mutedText, bg), greaterThanOrEqualTo(7), reason: 'muted text');
+      }
+      expect(contrast(p.accent, p.background), greaterThanOrEqualTo(4.5), reason: 'accent');
+      const set = LookSettings(theme: LookTheme.daylight, backdrop: LookBackdrop.photo, photoPath: '/p.jpg');
+      expect(set.effectiveBackdrop, LookBackdrop.solid);
+      expect(set.glass, isFalse);
+    });
 
     test('colour-blind: success and errors are far apart in lightness and hue', () {
       final p = GwPalette.colorBlind;

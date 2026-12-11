@@ -143,7 +143,7 @@ class _GhostWaveAppState extends ConsumerState<GhostWaveApp> with WidgetsBinding
       title: 'GhostWave',
       debugShowCheckedModeBanner: false,
       theme: buildGhostWaveTheme(palette, glass),
-      themeMode: ThemeMode.dark,
+      themeMode: palette.isLight ? ThemeMode.light : ThemeMode.dark,
       // Night vision: everything on screen, maps and photos too, in dim red only
       builder: (context, child) => palette.redOnly && child != null
           ? ColorFiltered(colorFilter: const ColorFilter.matrix(kNightVisionMatrix), child: child)

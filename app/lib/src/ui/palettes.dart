@@ -18,7 +18,11 @@ enum LookTheme {
   colorBlind,
 
   /// Red only and dim, to keep night vision.
-  night;
+  night,
+
+  /// Dark text on white, for bright sun and for anyone who reads light pages
+  /// more easily.
+  daylight;
 
   /// Name shown in settings.
   String get label => switch (this) {
@@ -26,6 +30,7 @@ enum LookTheme {
     seasonal => 'Season',
     colorBlind => 'Colour-blind safe',
     night => 'Night vision',
+    daylight => 'Daylight (high contrast)',
   };
 }
 
@@ -195,12 +200,20 @@ class GwPalette {
   /// Whether the whole screen is pushed through the red-only night filter.
   bool get redOnly => identical(this, night);
 
+  /// Light: dark text on a white page. The app theme and system bars follow.
+  bool get isLight => background.computeLuminance() > 0.5;
+
+  /// Always a solid page: Night vision keeps the dark, Daylight keeps its
+  /// contrast (a photo or gradient behind would wash it out).
+  bool get solidOnly => redOnly || identical(this, daylight);
+
   /// The palette for [theme] on [date].
   static GwPalette forTheme(LookTheme theme, DateTime date) => switch (theme) {
     LookTheme.stock => stock,
     LookTheme.seasonal => forSeason(Season.of(date)),
     LookTheme.colorBlind => colorBlind,
     LookTheme.night => night,
+    LookTheme.daylight => daylight,
   };
 
   /// The palette for [season].
@@ -458,8 +471,44 @@ class GwPalette {
     gradient: [Color(0xFF1A0202), Color(0xFF000000), Color(0xFF120101)],
   );
 
+  /// Daylight: near-black text on white, deep teal and violet accents. Every
+  /// pair passes WCAG AA with room to spare, for reading in bright sun.
+  static const daylight = GwPalette(
+    name: 'daylight',
+    accent: Color(0xFF005A61),
+    onAccent: Color(0xFFFFFFFF),
+    accentContainer: Color(0xFFC8F1F2),
+    onAccentContainer: Color(0xFF00282B),
+    secondary: Color(0xFF5A1BB0),
+    onSecondary: Color(0xFFFFFFFF),
+    secondaryContainer: Color(0xFFE9DDFF),
+    onSecondaryContainer: Color(0xFF22005D),
+    tertiary: Color(0xFF6B3FA0),
+    onTertiary: Color(0xFFFFFFFF),
+    tertiaryContainer: Color(0xFFEDE0FF),
+    onTertiaryContainer: Color(0xFF250059),
+    background: Color(0xFFFFFFFF),
+    text: Color(0xFF0B0F1A),
+    surfaceLowest: Color(0xFFFFFFFF),
+    surfaceLow: Color(0xFFF6F7FA),
+    surface1: Color(0xFFF1F3F7),
+    surface2: Color(0xFFE6E9F0),
+    surface3: Color(0xFFD9DEE8),
+    mutedText: Color(0xFF3A4458),
+    outline: Color(0xFF5B6680),
+    outlineVariant: Color(0xFFB4BCCC),
+    inverseAccent: Color(0xFF55F1D8),
+    success: Color(0xFF1B6B36),
+    alert: Color(0xFFB3261E),
+    onAlert: Color(0xFFFFFFFF),
+    errorText: Color(0xFFA1170F),
+    alertContainer: Color(0xFFFFDAD6),
+    onAlertContainer: Color(0xFF410002),
+    gradient: [Color(0xFFFFFFFF), Color(0xFFF6F7FA), Color(0xFFFFFFFF)],
+  );
+
   /// Every palette, for tests and previews.
-  static const all = [stock, winter, spring, summer, autumn, colorBlind, night];
+  static const all = [stock, winter, spring, summer, autumn, colorBlind, night, daylight];
 }
 
 /// Colour matrix for Night vision: green and blue light are folded into the
