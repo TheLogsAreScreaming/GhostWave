@@ -9,11 +9,13 @@ on:
       - 'app/**'
       - 'proto/**'
       - '.github/workflows/app.yml'
+      - 'scripts/app-*'
   pull_request:
     paths:
       - 'app/**'
       - 'proto/**'
       - '.github/workflows/app.yml'
+      - 'scripts/app-*'
   workflow_dispatch:
 
 permissions:
@@ -244,10 +246,17 @@ jobs:
         run: |
           mkdir -p out
           ditto -c -k --keepParent build/macos/Build/Products/Release/GhostWave.app out/ghostwave-macos.zip
+      # One image for Intel and Apple Silicon Macs (fails if either is
+      # missing). Unsigned: scripts/app-macos-notarize.sh makes the
+      # Developer ID build once there is a certificate.
+      - name: Disk image (universal)
+        run: ../scripts/app-macos-dmg.sh build/macos/Build/Products/Release/GhostWave.app out/ghostwave-macos-universal.dmg --universal
       - uses: actions/upload-artifact@v4.6.2
         with:
           name: ghostwave-macos
-          path: app/out/*.zip
+          path: |
+            app/out/*.zip
+            app/out/*.dmg
           retention-days: 14
           if-no-files-found: error
 
