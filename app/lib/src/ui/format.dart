@@ -32,6 +32,10 @@ String timeAgo(DateTime t, {DateTime? now}) {
   return '${d.inDays} d ago';
 }
 
+/// Like [clockTime] with seconds: delivery steps can be seconds apart.
+String clockTimeWithSeconds(DateTime t, {DateTime? now}) =>
+    '${clockTime(t, now: now)}:${t.second.toString().padLeft(2, '0')}';
+
 /// `HH:mm`, with the date when not today.
 String clockTime(DateTime t, {DateTime? now}) {
   final n = now ?? DateTime.now();

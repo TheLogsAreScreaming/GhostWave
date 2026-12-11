@@ -9,6 +9,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../data/mentions.dart';
 import '../data/mesh_store.dart';
 import '../data/message_refs.dart';
 import '../data/message_split.dart';
@@ -27,6 +28,7 @@ import '../link/session.dart';
 import 'mesh_alerts.dart';
 import 'node_hygiene.dart';
 import 'notification_actions.dart';
+import 'preferences.dart';
 import 'providers.dart';
 
 /// Largest SOS text the node keeps, in UTF-8 bytes.
@@ -603,10 +605,13 @@ class MeshController extends Notifier<MeshState> {
         if (_receiptFor(d, m))
           () {
             changed = true;
-            return m.copyWith(
-              state: MsgState.delivered,
-              msgId: d.msgId == 0 ? null : d.msgId,
-              rssiDbm: d.hasRssiDbm() ? d.rssiDbm : null,
+            return _logged(
+              m,
+              m.copyWith(
+                state: MsgState.delivered,
+                msgId: d.msgId == 0 ? null : d.msgId,
+                rssiDbm: d.hasRssiDbm() ? d.rssiDbm : null,
+              ),
             );
           }()
         else
@@ -792,7 +797,10 @@ class MeshController extends Notifier<MeshState> {
     );
     _takeWaypoint(msg.text, c.src, channel: c.channel);
     _save();
-    if (!reaction && !ref.read(appForegroundProvider) && !ref.read(ignoredNodesProvider).contains(c.src)) {
+    if (!reaction &&
+        !ref.read(appForegroundProvider) &&
+        !ref.read(ignoredNodesProvider).contains(c.src) &&
+        _channelMayNotify(c.channel, msg.text, thread)) {
       unawaited(
         ref
             .read(meshAlertsProvider)
@@ -805,6 +813,28 @@ class MeshController extends Notifier<MeshState> {
             )
             .catchError((Object _) {}),
       );
+    }
+  }
+
+  /// Whether a message in [channel] passes that channel's notification mode.
+  bool _channelMayNotify(String channel, String text, List<ChannelMessage> thread) {
+    switch (ref.read(channelNotifProvider.notifier).modeOf(channel)) {
+      case ChannelNotifMode.all:
+        return true;
+      case ChannelNotifMode.muted:
+        return false;
+      case ChannelNotifMode.mentions:
+        final own = state.nodeId;
+        final s = _link.state;
+        return mentionsMe(
+          text,
+          ownName: s is LinkUp ? decodeLenient(s.info.name) : '',
+          ownRefs: {
+            if (own != null)
+              for (final m in thread)
+                if (m.outgoing) ?messageRef(own, m.msgId),
+          },
+        );
     }
   }
 
@@ -1190,9 +1220,17 @@ class MeshController extends Notifier<MeshState> {
     if (!ref.mounted) return;
     final thread = state.messages[m.peer];
     if (thread == null) return;
-    final updated = [for (final x in thread) x.clientMsgId == m.clientMsgId && x.outgoing ? f(x) : x];
+    final updated = [for (final x in thread) x.clientMsgId == m.clientMsgId && x.outgoing ? _logged(x, f(x)) : x];
     state = state.copyWith(messages: {...state.messages, m.peer: updated});
     _save();
+  }
+
+  /// [after] with what changed since [before] added to its journey.
+  ChatMessage _logged(ChatMessage before, ChatMessage after) {
+    final journey = journeyAfter(before, after, _now());
+    return identical(journey, before.journey) && identical(after.journey, before.journey)
+        ? after
+        : after.copyWith(journey: journey);
   }
 
   void _replace(ChatMessage old, ChatMessage now) => _update(old, (_) => now);

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../app/mesh_controller.dart';
+import '../app/preferences.dart';
 import '../app/providers.dart';
 import '../data/chat_export.dart';
 import '../data/message_groups.dart';
@@ -13,6 +14,7 @@ import '../data/message_split.dart';
 import '../data/models.dart';
 import '../link/contact_card.dart';
 import '../gen/ghostwave.pb.dart' as pb;
+import '../link/geo.dart';
 import '../link/session.dart';
 import 'chat_export_sheet.dart';
 import 'connection_strip.dart';
@@ -20,6 +22,7 @@ import 'format.dart';
 import 'node_details_screen.dart';
 import 'link_ping.dart';
 import 'message_bubble.dart';
+import 'message_journey_sheet.dart';
 import 'sarneg_screen.dart';
 import 'trace_route.dart';
 import 'theme.dart';
@@ -163,6 +166,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with ThreadJumper {
     if (_searching) setState(() => _search.clear());
     final found = await jumpTo(row);
     if (!found && mounted) showSnack(context, 'The original is not in this view');
+  }
+
+  void _showOnMap(LatLon p, String who) {
+    ref.read(mapFocusProvider.notifier).show(p, who == 'You' ? 'You wrote' : 'From $who');
+    Navigator.of(context).popUntil((r) => r.isFirst);
   }
 
   @override
@@ -376,6 +384,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with ThreadJumper {
                             myReaction: mine,
                             onReply: onReply,
                             onReact: onReact,
+                            onShowOnMap: (p) => _showOnMap(p, view.names[row]),
+                            onJourney: () =>
+                                unawaited(showMessageJourney(context, message: m, peer: mesh.nameOf(widget.peer))),
                             outgoing: m.outgoing,
                             text: view.textOf(row),
                             at: m.at,
@@ -399,6 +410,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with ThreadJumper {
                             myReaction: mine,
                             onReply: onReply,
                             onReact: onReact,
+                            onShowOnMap: (p) => _showOnMap(p, view.names[row]),
                             outgoing: item.outgoing,
                             text: view.textOf(row),
                             at: item.at,

@@ -5,8 +5,10 @@ import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 
 import '../data/message_refs.dart';
+import '../data/coords_in_text.dart';
 import '../data/models.dart';
 import '../data/sarneg.dart';
+import '../link/geo.dart';
 import 'format.dart';
 import 'sarneg_screen.dart';
 import 'theme.dart';
@@ -68,6 +70,8 @@ class MessageBubble extends StatelessWidget {
     this.onReact,
     this.myReaction,
     this.highlighted = false,
+    this.onShowOnMap,
+    this.onJourney,
     super.key,
   });
 
@@ -85,6 +89,12 @@ class MessageBubble extends StatelessWidget {
 
   /// Our current reaction, if any.
   final String? myReaction;
+
+  /// Opens the step-by-step delivery details; null hides the menu entry.
+  final VoidCallback? onJourney;
+
+  /// Shows a position written in the text on the Map tab; null hides the button.
+  final void Function(LatLon pos)? onShowOnMap;
 
   /// Briefly marked after a tap on a quote of it.
   final bool highlighted;
@@ -134,7 +144,13 @@ class MessageBubble extends StatelessWidget {
   /// Removes it from the history.
   final VoidCallback onDelete;
 
+  /// Positions written in [text], found once per build.
+  List<LatLon> get places => onShowOnMap == null ? const [] : coordsInText(text);
+
+  static String _short(LatLon p) => '${p.lat.toStringAsFixed(4)}, ${p.lon.toStringAsFixed(4)}';
+
   Future<void> _menu(BuildContext context) async {
+    final places = this.places;
     final failed = state == MsgState.failed && onRetry != null;
     final choice = await showModalBottomSheet<String>(
       context: context,
@@ -168,6 +184,18 @@ class MessageBubble extends StatelessWidget {
                 leading: const Icon(Icons.reply),
                 title: const Text('Reply'),
                 onTap: () => Navigator.pop(sheet, 'reply'),
+              ),
+            if (onJourney != null)
+              ListTile(
+                leading: const Icon(Icons.route_outlined),
+                title: Text(outgoing ? 'Where is it?' : 'How it got here'),
+                onTap: () => Navigator.pop(sheet, 'journey'),
+              ),
+            if (onShowOnMap != null && places.isNotEmpty)
+              ListTile(
+                leading: const Icon(Icons.map_outlined),
+                title: const Text('Show on map'),
+                onTap: () => Navigator.pop(sheet, 'map'),
               ),
             ListTile(
               leading: const Icon(Icons.copy),
@@ -211,6 +239,10 @@ class MessageBubble extends StatelessWidget {
         onReact?.call(null);
       case 'reply':
         onReply?.call();
+      case 'journey':
+        onJourney?.call();
+      case 'map':
+        if (places.isNotEmpty) onShowOnMap?.call(places.first);
       case 'copy':
         await Clipboard.setData(ClipboardData(text: text));
         if (context.mounted) showSnack(context, 'Copied');
@@ -267,6 +299,7 @@ class MessageBubble extends StatelessWidget {
   }
 
   Widget _bubble(BuildContext context, double pane, ColorScheme scheme, TextStyle? meta, IconData icon, String label) {
+    final places = this.places;
     return Align(
       alignment: outgoing ? Alignment.centerRight : Alignment.centerLeft,
       child: Semantics(
@@ -314,6 +347,21 @@ class MessageBubble extends StatelessWidget {
                   ),
                 if (quote case final q?) _Quote(quote: q, meta: meta),
                 Align(alignment: Alignment.centerLeft, child: Text(text)),
+                if (onShowOnMap case final show?)
+                  for (final p in places)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        style: TextButton.styleFrom(
+                          minimumSize: const Size(48, 48),
+                          padding: const EdgeInsets.symmetric(horizontal: GwSpace.sm),
+                          visualDensity: VisualDensity.standard,
+                        ),
+                        onPressed: () => show(p),
+                        icon: const Icon(Icons.place_outlined, size: 18),
+                        label: Text(places.length == 1 ? 'Show on map' : 'Show ${_short(p)} on map'),
+                      ),
+                    ),
                 if (isSarnegMessage(text))
                   Align(
                     alignment: Alignment.centerLeft,

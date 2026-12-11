@@ -80,7 +80,23 @@ class ChannelsList extends ConsumerWidget {
                       child: const Icon(Icons.tag),
                     ),
                   ),
-                  title: Text('#$name'),
+                  title: switch (ref.watch(channelNotifProvider)[name]) {
+                    final ChannelNotifMode mode => Row(
+                      children: [
+                        Flexible(child: Text('#$name', overflow: TextOverflow.ellipsis)),
+                        const SizedBox(width: GwSpace.xs),
+                        Semantics(
+                          label: mode.label,
+                          child: Icon(
+                            mode == ChannelNotifMode.muted ? Icons.notifications_off_outlined : Icons.alternate_email,
+                            size: 16,
+                            color: GwColors.mutedText,
+                          ),
+                        ),
+                      ],
+                    ),
+                    null => Text('#$name'),
+                  },
                   subtitle: Text(
                     m == null
                         ? 'No messages yet'
@@ -344,10 +360,35 @@ class _ChannelChatScreenState extends ConsumerState<ChannelChatScreen> with Thre
     if (!found && mounted) showSnack(context, 'The original is not in this view');
   }
 
+  Future<void> _pickNotifMode() async {
+    final current = ref.read(channelNotifProvider.notifier).modeOf(widget.channel);
+    final picked = await showModalBottomSheet<ChannelNotifMode>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheet) => SafeArea(
+        child: RadioGroup<ChannelNotifMode>(
+          groupValue: current,
+          onChanged: (m) => Navigator.pop(sheet, m),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(title: Text('Notifications for #${widget.channel}')),
+              for (final m in ChannelNotifMode.values)
+                RadioListTile<ChannelNotifMode>(value: m, title: Text(m.label), subtitle: Text(m.detail)),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (picked != null) ref.read(channelNotifProvider.notifier).set(widget.channel, picked);
+  }
+
   Future<void> _menu(String choice) async {
     final ctl = ref.read(meshProvider.notifier);
     final ch = ref.read(meshProvider).channels[widget.channel];
     switch (choice) {
+      case 'notify':
+        await _pickNotifMode();
       case 'share':
         final psk = ch == null ? null : hexDecode(ch.pskHex);
         if (psk != null && psk.length == 32) await showChannelShare(context, ChannelCard(name: ch!.name, psk: psk));
@@ -437,6 +478,7 @@ class _ChannelChatScreenState extends ConsumerState<ChannelChatScreen> with Thre
           PopupMenuButton<String>(
             onSelected: (c) => unawaited(_menu(c)),
             itemBuilder: (_) => const [
+              PopupMenuItem(value: 'notify', child: Text('Notifications')),
               PopupMenuItem(value: 'share', child: Text('Share (QR code)')),
               PopupMenuItem(value: 'export', child: Text('Export chat')),
               PopupMenuItem(value: 'clear', child: Text('Clear history')),
@@ -493,6 +535,11 @@ class _ChannelChatScreenState extends ConsumerState<ChannelChatScreen> with Thre
                         error: m.error,
                         receipts: false,
                         rssiDbm: m.rssiDbm,
+                        onShowOnMap: (p) {
+                          final who = m.outgoing ? 'You wrote' : 'From ${mesh.nameOf(m.src)}';
+                          this.ref.read(mapFocusProvider.notifier).show(p, '$who in #${widget.channel}');
+                          Navigator.of(context).popUntil((r) => r.isFirst);
+                        },
                         onRetry: m.outgoing && m.state == MsgState.failed ? () => unawaited(ctl.retryChannel(m)) : null,
                         onDelete: () => ctl.deleteChannelMessage(m),
                       );
