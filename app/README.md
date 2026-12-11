@@ -122,6 +122,38 @@ shows its size and SHA-256.
 publishes tagged builds to GhostWave-Releases needs a token with write access to that repo stored as a
 secret here (a fine-grained PAT, or a GitHub App), which has not been set up yet.
 
+## Desktop and Google Play packages
+
+Every App workflow run attaches these to the run (Actions tab, the run, Artifacts, kept 14 days):
+
+| Artifact | File | What it is |
+| --- | --- | --- |
+| `ghostwave-macos` | `ghostwave-macos-universal.dmg` | Disk image: drag GhostWave onto Applications. One build for Intel and Apple Silicon (CI fails if either is missing). |
+| `ghostwave-macos` | `ghostwave-macos.zip` | The same app, zipped. |
+| `ghostwave-windows` | `ghostwave-windows-x64-setup.exe` | Installer: current user by default (no administrator prompt), Start menu entry, optional desktop icon, uninstaller. Upgrades in place; uninstalling keeps your data. |
+| `ghostwave-windows` | `ghostwave-windows-x64.zip` | The app folder, to run without installing. |
+| `ghostwave-app-aab` | `ghostwave-app-<version>-<build>-<commit>.aab` | App bundle for Google Play, every Android ABI. |
+| `ghostwave-app-aab` | `...-symbols.zip` | Dart debug symbols for that bundle. Keep them with each Play release: crash reports from it can only be read with them. |
+
+Both Windows packages carry the Visual C++ runtime DLLs next to the exe, so they start on a PC that has
+never installed it.
+
+**What is not signed yet, and what each needs from the owner:**
+
+- **Mac.** The app is ad-hoc signed, so the first launch needs right-click, **Open** (or System Settings,
+  Privacy & Security, **Open Anyway**). To remove that: a paid Apple Developer account and a
+  *Developer ID Application* certificate, then `scripts/app-macos-notarize.sh` (see its header for the
+  one-time setup; `--dry-run` shows what it signs). It signs with the hardened runtime, builds the disk
+  image, has Apple notarize it and staples the ticket.
+- **Windows.** The installer and exe are not code-signed, so SmartScreen shows "Windows protected your
+  PC" (**More info**, **Run anyway**) until there is a code-signing certificate.
+- **Google Play.** Until there is an upload key, the bundle is signed like the APK (dev key) and is for
+  testing only: the dev key is never for store releases. To upload to Play, make an upload key (PKCS12,
+  one password) and add it as repository secrets `ANDROID_UPLOAD_KEYSTORE_B64`,
+  `ANDROID_UPLOAD_KEYSTORE_PASSWORD` and `ANDROID_UPLOAD_KEY_ALIAS`. CI then signs only the bundle with it
+  (the APK keeps the dev key) and fails if the bundle ever carries the dev key. With Play App Signing,
+  Google holds the key phones see; the upload key only proves uploads come from you.
+
 ## iPhone
 
 **On hold.** CI runs `flutter build ios --no-codesign` on every PR, which proves the iOS app compiles,
