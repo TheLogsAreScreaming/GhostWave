@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../app/backup.dart';
+import '../app/get_started.dart';
 import '../data/backup_codec.dart';
 import 'widgets.dart';
 
@@ -28,6 +29,7 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
     setState(() => _busy = 'Encrypting. This can take a few seconds.');
     try {
       final saved = await ref.read(backupProvider).create(passphrase);
+      if (saved) ref.read(backupSavedOnceProvider.notifier).set(true);
       if (mounted && saved) showSnack(context, 'Backup saved');
     } on Object catch (e) {
       if (mounted) showSnack(context, 'Backup failed: $e');

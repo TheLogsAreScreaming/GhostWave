@@ -24,9 +24,17 @@ separate files, each merged only after its checks pass.
 | #340 | Google Play app bundle (every ABI) with debug symbols; signed with a Play upload key once one exists. |
 | #341 | `app/README.md`: the packages and what signing each needs. |
 
-This batch: map tiles name the real app version; an error log kept on the device (Settings, Error log);
-the backup also carries the trip plan, look, alerts, SARNEG words, field tests and coverage walks; this
-plan.
+| #342 | Map tiles name the real app version to tile servers. |
+| #343 | An error log kept on the device (Settings, Error log). |
+| #344 | The backup also carries the trip plan, look, alerts, SARNEG words, field tests and coverage walks. |
+| #345 | This plan. |
+| #346 | Release script: counts on from the GitLab-only releases; ships the installer and disk image. Released as app 0.1.0-dev.47. |
+| #347 | Coverage walks, trip trails and waypoints export as GPX and KML (Google Earth). |
+| #348 | Mesh health screen (Status, heart button): a verdict in words, nodes heard, delivery rate, signal of direct neighbours. |
+| #349 | Daylight theme: dark text on white, high contrast, always a solid page. |
+| #350 | Coverage squares: every walk binned into a fixed grid of about 150 m on the map, best result per square. |
+| #351 | Relay count on received direct messages (firmware and protocol 1.17). Needs a firmware release to reach boards. |
+| this PR | Tools screen (Me, Tools) with every tool in one list and a Get started checklist; progress bars give screen readers a number. |
 
 ## Looked at and not done
 
@@ -37,8 +45,8 @@ plan.
 
 ## Next, in order
 
-1. **Light, high-contrast theme.** The app is dark only. A light theme for daylight use outdoors, built
-   on a theme extension so the colours live in one place. Needs a screenshot review on a phone in sun.
+1. **Firmware release with protocol 1.17**, so boards send the relay count (#351). Bump `GW_FW_VERSION`
+   in its own PR, as with #319.
 2. **USB serial link.** Desktop and Android can only reach the node over Bluetooth or the network. A
    serial transport behind the same `Transport` interface; needs a radio on a cable to test.
 3. **Node pictures in the backup.** Photos are left out today (a backup is meant to stay small).
@@ -58,5 +66,7 @@ plan.
     SARNEG words come back).
   - Mac: open the disk image, drag the app to Applications, start it (right-click, Open while unsigned);
     drag the window small; quit and reopen (same place).
+  - Radios: a message across one or more relays shows the right count; a coverage walk, then the
+    squares and the KML file in Google Earth; Mesh health on a live mesh; the Daylight theme outdoors.
   - Windows: run the installer on a PC without the Visual C++ redistributable; start, upgrade over the
     previous version, uninstall (data kept).
