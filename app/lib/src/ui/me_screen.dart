@@ -12,6 +12,7 @@ import '../link/contact_card.dart';
 import 'format.dart';
 import 'settings_screen.dart';
 import 'theme.dart';
+import 'tools_screen.dart';
 import 'widgets.dart';
 
 /// The connected node's identity and its contact-card QR code.
@@ -26,6 +27,10 @@ class MeScreen extends ConsumerWidget {
       appBar: AppBar(
         title: const Text('Me'),
         actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const ToolsScreen())),
+            child: const Text('Tools'),
+          ),
           TextButton(
             onPressed: () =>
                 Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const SettingsScreen())),

@@ -60,8 +60,9 @@ class OfflineMapsScreen extends ConsumerWidget {
                       const SizedBox(height: 8),
                       LinearProgressIndicator(
                         value: job.total == 0 ? null : job.done / job.total,
-                        semanticsLabel: 'Download progress',
-                        semanticsValue: '${job.done} of ${job.total} tiles',
+                        // the value must be a number (a percentage); the count goes in the label
+                        semanticsLabel: 'Download progress, ${job.done} of ${job.total} tiles',
+                        semanticsValue: job.total == 0 ? null : '${(job.done * 100 / job.total).round()}',
                       ),
                       const SizedBox(height: 4),
                       Text('${job.done} of ${job.total} tiles · ${_size(job.bytes)}. Keep the app open.'),
