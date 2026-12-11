@@ -89,13 +89,13 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "org.ghostwave" "\0"
-            VALUE "FileDescription", "ghostwave_app" "\0"
+            VALUE "CompanyName", "GhostWave" "\0"
+            VALUE "FileDescription", "GhostWave" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "ghostwave_app" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 org.ghostwave. All rights reserved." "\0"
             VALUE "OriginalFilename", "ghostwave_app.exe" "\0"
-            VALUE "ProductName", "ghostwave_app" "\0"
+            VALUE "ProductName", "GhostWave" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

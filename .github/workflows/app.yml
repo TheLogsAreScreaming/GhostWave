@@ -214,15 +214,47 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter build windows --release --build-name ${{ needs.version.outputs.name }} --build-number ${{ github.run_number }} --dart-define=GW_COMMIT=${{ github.sha }}
+      # Flutter apps need the Visual C++ runtime, which not every PC has.
+      # Ship its DLLs next to the exe (Microsoft's app-local deployment), so
+      # both the zip and the installer start on a clean Windows.
+      - name: Bundle the Visual C++ runtime
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $crt = Get-ChildItem "$vs\VC\Redist\MSVC" -Directory |
+            Where-Object { $_.Name -match '^\d' } | Sort-Object { [version]$_.Name } -Descending |
+            ForEach-Object { Get-ChildItem "$($_.FullName)\x64" -Directory -Filter 'Microsoft.VC*.CRT' -ErrorAction SilentlyContinue } |
+            Select-Object -First 1
+          if (-not $crt) { Write-Error "Visual C++ runtime folder not found under $vs"; exit 1 }
+          Write-Host "Runtime from $($crt.FullName)"
+          Copy-Item "$($crt.FullName)\*.dll" build/windows/x64/runner/Release/
+          foreach ($dll in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
+            if (-not (Test-Path "build/windows/x64/runner/Release/$dll")) { Write-Error "missing $dll"; exit 1 }
+          }
       - name: Zip the app folder
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force out | Out-Null
           Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath out/ghostwave-windows-x64.zip
+      # Inno Setup ships on the runner image; install it if a new image drops it.
+      - name: Installer
+        shell: pwsh
+        run: |
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --no-progress -y
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          }
+          & $iscc /Q "/DAppVersion=${{ needs.version.outputs.name }}" windows/installer/ghostwave.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Item out/*.exe | Format-Table Name, Length
       - uses: actions/upload-artifact@v4.6.2
         with:
           name: ghostwave-windows
-          path: app/out/*.zip
+          path: |
+            app/out/*.zip
+            app/out/*.exe
           retention-days: 14
           if-no-files-found: error
 
