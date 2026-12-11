@@ -60,7 +60,8 @@ class SecurePinStore implements PinStore {
   const SecurePinStore();
 
   static const _storage = FlutterSecureStorage();
-  static String _key(String address) => 'pin_$address';
+  static const _prefix = 'pin_';
+  static String _key(String address) => '$_prefix$address';
 
   @override
   Future<String?> read(String address) async {
@@ -77,8 +78,18 @@ class SecurePinStore implements PinStore {
   @override
   Future<void> delete(String address) => _storage.delete(key: _key(address));
 
+  /// Deletes only the saved PINs. The PINs share the platform's default
+  /// secure storage with other secrets (the SARNEG code words), so this must
+  /// never use `deleteAll`: restoring a backup clears the PINs first and would
+  /// take those with it.
   @override
-  Future<void> clear() => _storage.deleteAll();
+  Future<void> clear() async {
+    // a copy: some platforms hand back their live map
+    final keys = [...(await _storage.readAll()).keys.where((k) => k.startsWith(_prefix))];
+    for (final key in keys) {
+      await _storage.delete(key: key);
+    }
+  }
 }
 
 /// The PIN store; `main` installs [SecurePinStore].
