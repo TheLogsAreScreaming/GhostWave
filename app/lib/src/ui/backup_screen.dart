@@ -56,8 +56,8 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
         builder: (dialog) => AlertDialog(
           title: const Text('Replace the data on this phone?'),
           content: const Text(
-            'Chats, contacts, channels and saved PINs on this phone are replaced by the backup. '
-            'Anything newer than the backup is lost.',
+            'Chats, contacts, channels, saved PINs, field tests, coverage walks, the trip plan and SARNEG code '
+            'words on this phone are replaced by the backup. Anything newer than the backup is lost.',
           ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Cancel')),
@@ -92,8 +92,12 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
             Text('What a backup holds', style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 8),
             const Text(
-              'Contacts and their pinned keys, channels and their keys, chat history, saved PINs and settings.',
+              'Contacts and their pinned keys, channels and their keys, chat history, saved PINs, SARNEG code '
+              'words, saved field tests, coverage walks, the trip plan, and settings such as the theme, ignored '
+              'nodes and alerts.',
             ),
+            const SizedBox(height: 8),
+            const Text('Photos are not included: a photo background and node pictures go back to the defaults.'),
             const SizedBox(height: 16),
             Text('It does not include your node\'s identity', style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 8),

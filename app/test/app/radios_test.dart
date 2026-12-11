@@ -6,6 +6,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ghostwave_app/src/app/sarneg_controller.dart';
 import 'package:ghostwave_app/src/app/background_link.dart';
 import 'package:ghostwave_app/src/app/backup.dart';
 import 'package:ghostwave_app/src/app/mesh_controller.dart';
@@ -66,6 +67,7 @@ void main() {
         clockProvider.overrideWithValue(() => now),
         transportFactoryProvider.overrideWithValue((TcpAddress a) => a.toString() == addrA ? radioA : radioB),
         backupFilesProvider.overrideWithValue(FakeFiles()),
+        sarnegStoreProvider.overrideWithValue(MemorySarnegStore()),
         backupKdfProvider.overrideWithValue(const BackupKdf(memoryKiB: 64, iterations: 1, parallelism: 1)),
       ],
     );
