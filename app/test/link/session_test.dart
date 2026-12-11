@@ -406,6 +406,51 @@ void main() {
       });
     });
 
+    test('in the background, a long outage retries every minute; in front it stays quick', () {
+      fakeAsync((fa) {
+        final t0 = DateTime.utc(2026, 12, 11, 9);
+        final node = FakeNode()..failOpens = 1000;
+        final link = NodeLink(clock: () => t0.add(fa.elapsed))..inBackground = true;
+        link.connect(node);
+        fa.flushMicrotasks();
+        Duration wait() => (link.state as LinkWaiting).retryIn;
+        // the normal backoff while the outage is young
+        while (fa.elapsed < kSlowRetryAfter - const Duration(seconds: 20)) {
+          expect(wait(), lessThanOrEqualTo(const Duration(seconds: 20)));
+          fa.elapse(wait());
+        }
+        fa.elapse(const Duration(seconds: 40));
+        expect(wait(), kBackgroundSlowRetry, reason: 'gone 5 minutes, app in the background');
+        final before = node.opens;
+        fa.elapse(const Duration(minutes: 10));
+        expect(node.opens - before, lessThanOrEqualTo(11), reason: 'about one try a minute, not three');
+
+        // back in front: retries at the normal pace again
+        link.inBackground = false;
+        fa.elapse(wait());
+        expect(wait(), const Duration(seconds: 20));
+        link.dispose();
+      });
+    });
+
+    test('the slow pace starts over after the node is reached again', () {
+      fakeAsync((fa) {
+        final t0 = DateTime.utc(2026, 12, 11, 9);
+        final node = FakeNode()..failOpens = 25; // about 7 minutes of failures
+        final link = NodeLink(clock: () => t0.add(fa.elapsed))..inBackground = true;
+        link.connect(node);
+        fa.flushMicrotasks();
+        while (link.state is LinkWaiting) {
+          fa.elapse((link.state as LinkWaiting).retryIn);
+        }
+        expect(link.state, isA<LinkUp>());
+        node.last.close();
+        fa.flushMicrotasks();
+        expect((link.state as LinkWaiting).retryIn, const Duration(seconds: 1), reason: 'a fresh outage');
+        link.dispose();
+      });
+    });
+
     test('events from the live session are forwarded', () {
       fakeAsync((fa) {
         final node = FakeNode();
