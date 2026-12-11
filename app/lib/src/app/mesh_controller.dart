@@ -152,6 +152,7 @@ class MeshState {
     WaypointBook? waypoints,
     bool? txOff,
     Map<int, NodeTelemetry>? telemetry,
+    HistoryProblem? historyProblem,
   }) => MeshState(
     nodeId: nodeId ?? this.nodeId,
     contacts: contacts ?? this.contacts,
@@ -169,7 +170,7 @@ class MeshState {
     journal: journal ?? this.journal,
     signalLog: signalLog ?? this.signalLog,
     waypoints: waypoints ?? this.waypoints,
-    historyProblem: historyProblem,
+    historyProblem: historyProblem ?? this.historyProblem,
     txOff: txOff ?? this.txOff,
     telemetry: telemetry ?? this.telemetry,
   );
@@ -1683,8 +1684,31 @@ class MeshController extends Notifier<MeshState> {
       telemetry: _snap.telemetry,
     );
     // a failed write (disk full, app dir gone) must not crash the app; the
-    // next change tries again
-    unawaited(store.save(id, data).catchError((Object _) {}));
+    // next change tries again, and the user hears about it if it keeps failing
+    unawaited(store.save(id, data).then((_) => _saveWorked(id), onError: (Object _) => _saveFailed(id)));
+  }
+
+  /// Saves that failed in a row; at [kSaveFailuresBeforeNotice] the chats
+  /// list says chats are not being saved.
+  int _saveFailures = 0;
+
+  /// How many saves in a row must fail before the user is told.
+  static const kSaveFailuresBeforeNotice = 2;
+
+  void _saveWorked(int nodeId) {
+    _saveFailures = 0;
+    if (ref.mounted && state.nodeId == nodeId && state.historyProblem == HistoryProblem.notSaving) {
+      state = state.copyWith(historyProblem: HistoryProblem.none);
+    }
+  }
+
+  void _saveFailed(int nodeId) {
+    _saveFailures++;
+    if (_saveFailures < kSaveFailuresBeforeNotice || !ref.mounted || state.nodeId != nodeId) return;
+    // a load problem says more about why chats are missing: keep it
+    if (state.historyProblem == HistoryProblem.none) {
+      state = state.copyWith(historyProblem: HistoryProblem.notSaving);
+    }
   }
 
   /// Writes pending changes now (app going to background).
