@@ -44,11 +44,17 @@ NRF_UF2 = {
     't1000e': 'S140 7.3.0',
     'rak_wismesh_tag': 'S140 6.1.1',
 }
-APP_ASSETS = {  # artifact name -> (file pattern in it, published suffix)
-    'ghostwave-app-apk': ('*.apk', 'arm64.apk'),
-    'ghostwave-windows': ('*.zip', 'windows-x64.zip'),
-    'ghostwave-macos': ('*.zip', 'macos.zip'),
-}
+APP_ASSETS = [  # (artifact name, file pattern in it, published suffix); the APK first
+    ('ghostwave-app-apk', '*.apk', 'arm64.apk'),
+    ('ghostwave-windows', '*-setup.exe', 'windows-x64-setup.exe'),
+    ('ghostwave-windows', '*.zip', 'windows-x64.zip'),
+    ('ghostwave-macos', '*.dmg', 'macos-universal.dmg'),
+    ('ghostwave-macos', '*.zip', 'macos.zip'),
+]
+# App releases published only on GitLab (December 2026, while GitHub was not in
+# use). Their tags are not on GhostWave-Releases, but their numbers are taken:
+# phones run them, so the next build must count on from them.
+PUBLISHED_ELSEWHERE = frozenset({'app-v0.1.0-dev.45', 'app-v0.1.0-dev.46'})
 WORKFLOWS = {'ci': '.github/workflows/ci.yml', 'app': '.github/workflows/app.yml',
              'boards': '.github/workflows/board-packages.yml'}
 
@@ -133,7 +139,8 @@ def nrf_notes(board, version, commit, run_url, bootloader, sha256) -> str:
 def app_notes(version, build, commit, run_url, apk_sha, changes, shown='1.0.0') -> str:
     listed = '\n'.join(changes) if changes else '- Maintenance build.'
     return (f'Development prerelease. Android arm64 APK signed with the GhostWave development key, plus Windows (x64) '
-            f'and macOS builds. Shows as **{shown} ({2000 + build})** in Android\'s app info.\n\n'
+            f'and macOS builds (Windows installer and zip; Mac disk image for Intel and Apple Silicon, and zip). '
+            f'The desktop builds are not code-signed yet. Shows as **{shown} ({2000 + build})** in Android\'s app info.\n\n'
             f'Merged since the last app release:\n\n{listed}\n\n'
             f'Source commit: {commit}. [App CI run]({run_url}). Windows and macOS builds have not been opened on '
             f'a computer by this script.\n\nAPK SHA-256: `{apk_sha}`\n')
@@ -157,7 +164,8 @@ def git_tags():
     """Every tag on GhostWave-Releases. Tags outlive deleted releases, so the
     next app number never reuses one."""
     out = subprocess.check_output(['git', 'ls-remote', '--tags', f'https://github.com/{RELEASES}.git'], text=True)
-    return {line.split('refs/tags/', 1)[1].removesuffix('^{}') for line in out.splitlines() if 'refs/tags/' in line}
+    tags = {line.split('refs/tags/', 1)[1].removesuffix('^{}') for line in out.splitlines() if 'refs/tags/' in line}
+    return tags | PUBLISHED_ELSEWHERE
 
 
 def runs_for(commit, keys):
@@ -226,7 +234,8 @@ def stage_firmware(commit, version, runs, tags, out: Path):
 
 
 def stage_app(commit, runs, tags, out: Path, version=None):
-    files = {artifact: download(runs['app']['id'], artifact, out / 'app' / artifact) for artifact in APP_ASSETS}
+    files = {artifact: download(runs['app']['id'], artifact, out / 'app' / artifact)
+             for artifact in dict.fromkeys(a for a, _, _ in APP_ASSETS)}
     apk = next(f for f in files['ghostwave-app-apk'] if f.match('*.apk'))
     built = apk_version(apk.name)
     if built:
@@ -236,7 +245,7 @@ def stage_app(commit, runs, tags, out: Path, version=None):
     else:
         version = version or next_app_version(tags | git_tags())
         print(f'app: this build predates version names and will show as 1.0.0 (release {version} anyway)')
-    if f'app-v{version}' in tags:
+    if f'app-v{version}' in tags | PUBLISHED_ELSEWHERE:
         raise ValueError(f'app-v{version} already exists (this build was made before it; rebuild main to get the next number)')
     previous = sorted((t for t in tags if t.startswith('app-v0.1.0-dev.')),
                       key=lambda t: int(t.rsplit('.', 1)[1]))
@@ -255,8 +264,10 @@ def stage_app(commit, runs, tags, out: Path, version=None):
             except subprocess.CalledProcessError:
                 print('app: could not list changes (commits not in this clone); notes say so')
     assets = []
-    for artifact, (pattern, suffix) in APP_ASSETS.items():
-        src = next(f for f in files[artifact] if f.match(pattern))
+    for artifact, pattern, suffix in APP_ASSETS:
+        src = next((f for f in files[artifact] if f.match(pattern)), None)
+        if src is None:
+            raise ValueError(f'{artifact} has no {pattern}: this App run predates it, rebuild main')
         dest = out / 'app' / f'ghostwave-app-{version}-{suffix}'
         shutil.copyfile(src, dest)
         assets.append(dest)

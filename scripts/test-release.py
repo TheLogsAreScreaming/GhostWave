@@ -63,6 +63,11 @@ raises(lambda: r.uf2_payload(bytes(bad)), 'a UF2 with a bad block magic is refus
 check(r.next_app_version({'app-v0.1.0-dev.9', 'app-v0.1.0-dev.24', 'fw-rak4631-v0.1.0-dev.9'}) == '0.1.0-dev.25',
       'next app version is numeric, not alphabetical (24 > 9)')
 check(r.next_app_version(set()) == '0.1.0-dev.1', 'first app version')
+check(r.next_app_version({'app-v0.1.0-dev.44'} | r.PUBLISHED_ELSEWHERE) == '0.1.0-dev.47',
+      'counts on from the app releases published only on GitLab (dev.45, dev.46)')
+check([s for _, _, s in r.APP_ASSETS][0] == 'arm64.apk', 'the APK is listed first (its hash goes in the notes)')
+check({'windows-x64-setup.exe', 'macos-universal.dmg'} <= {s for _, _, s in r.APP_ASSETS},
+      'releases carry the Windows installer and the Mac disk image')
 
 # version name from the App CI APK file name
 check(r.apk_version('ghostwave-app-0.1.0-dev.33-250-4090764-arm64.apk') == '0.1.0-dev.33', 'reads the build version')
