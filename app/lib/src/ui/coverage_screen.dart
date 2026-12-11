@@ -19,13 +19,27 @@ import 'theme.dart';
 import 'widgets.dart';
 
 /// Words and colour for a ping result: the colour is never the only signal.
-(String, Color) coverageLook(CoverageSample s) => switch (s.mapClass) {
-  'strong' => ('${s.rssiDbm} dBm, strong', const Color(0xFF009E73)),
-  'fair' => ('${s.rssiDbm} dBm, fair', const Color(0xFFF0E442)),
-  'weak' => ('${s.rssiDbm} dBm, weak', const Color(0xFFE69F00)),
-  'delivered-unmeasured' => ('delivered, no signal reading', const Color(0xFF56B4E9)),
-  'failed' => ('did not get through', const Color(0xFFD55E00)),
-  _ => ('waiting for a receipt', const Color(0xFF9AA5B8)),
+(String, Color) coverageLook(CoverageSample s) => (
+  switch (s.mapClass) {
+    'strong' => '${s.rssiDbm} dBm, strong',
+    'fair' => '${s.rssiDbm} dBm, fair',
+    'weak' => '${s.rssiDbm} dBm, weak',
+    'delivered-unmeasured' => 'delivered, no signal reading',
+    'failed' => 'did not get through',
+    _ => 'waiting for a receipt',
+  },
+  coverageClassColor(s.mapClass),
+);
+
+/// The colour for a coverage class (`CoverageSample.mapClass`): colour-blind
+/// safe, the same on the map dots, the squares and the legend.
+Color coverageClassColor(String mapClass) => switch (mapClass) {
+  'strong' => const Color(0xFF009E73),
+  'fair' => const Color(0xFFF0E442),
+  'weak' => const Color(0xFFE69F00),
+  'delivered-unmeasured' => const Color(0xFF56B4E9),
+  'failed' => const Color(0xFFD55E00),
+  _ => const Color(0xFF9AA5B8),
 };
 
 /// Map a node's reach as you walk.
