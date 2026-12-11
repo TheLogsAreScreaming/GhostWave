@@ -316,6 +316,8 @@ void main() {
     final s = await store.load(1);
     expect(s.contacts, isEmpty);
     expect(s.problem, HistoryProblem.unreadable);
-    expect(File('${dir.path}/node_00000001.gwh.bad').existsSync(), isTrue);
+    // set aside under a timestamped name, so a later one can't overwrite it
+    final aside = dir.listSync().map((f) => f.uri.pathSegments.last).where((n) => n.endsWith('.bad'));
+    expect(aside.single, matches(RegExp(r'^node_00000001\.gwh\.\d+\.bad$')));
   });
 }
