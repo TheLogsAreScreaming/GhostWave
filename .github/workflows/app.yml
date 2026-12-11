@@ -119,10 +119,12 @@ jobs:
     name: App Android APK
     needs: version
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       # true when the dev signing secrets are available (not on fork PRs)
       HAS_DEV_KEY: ${{ secrets.ANDROID_DEV_KEYSTORE_B64 != '' }}
+      # true once the owner has added a Google Play upload key (see app/README.md)
+      HAS_UPLOAD_KEY: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_B64 != '' }}
       # SHA-256 of the dev signing certificate (public; see app/README.md)
       DEV_CERT_SHA256: a2b5618f5364b9fb018ca85220f4afe5ec824264a48ce8d1d7fa63ba2e7da9ae
     steps:
@@ -191,6 +193,66 @@ jobs:
         with:
           name: ghostwave-app-apk
           path: app/out/*.apk
+          retention-days: 14
+          if-no-files-found: error
+      # The Play Store upload: an app bundle with every Android ABI, from
+      # which Play builds each phone's APK. Same version, build number and
+      # signer as the APK above. The Dart debug symbols go in their own
+      # artifact: keep them with each Play release to read its crash reports.
+      - name: Build app bundle for Google Play (all ABIs)
+        env:
+          GW_DEV_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_DEV_KEYSTORE_PASSWORD }}
+          GW_DEV_KEY_ALIAS: ${{ secrets.ANDROID_DEV_KEY_ALIAS }}
+          UPLOAD_KEYSTORE_B64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_B64 }}
+          GW_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD }}
+          GW_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS }}
+        run: |
+          if [ "$HAS_UPLOAD_KEY" = "true" ]; then
+            echo "$UPLOAD_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/upload-keystore.p12"
+            export GW_UPLOAD_KEYSTORE="$RUNNER_TEMP/upload-keystore.p12"
+          else
+            echo "::notice::No Play upload key yet: the app bundle is signed like the APK, for testing only, not for upload"
+          fi
+          flutter build appbundle --release --split-debug-info=build/symbols --build-name ${{ needs.version.outputs.name }} --build-number ${{ github.run_number }} --dart-define=GW_COMMIT=${{ github.sha }}
+      - name: Check and name the app bundle
+        run: |
+          aab=build/app/outputs/bundle/release/app-release.aab
+          got=$(keytool -printcert -jarfile "$aab" | awk '/SHA256:/{print $2}' | tr -d ':' | tr 'A-F' 'a-f' | sort -u)
+          if [ -z "$got" ] || [ "$(echo "$got" | wc -l)" -ne 1 ]; then
+            echo "::error::could not read one signer certificate from the app bundle"; exit 1
+          fi
+          if [ "$HAS_UPLOAD_KEY" = "true" ]; then
+            # the dev key must never reach the store
+            if [ "$got" = "$DEV_CERT_SHA256" ]; then echo "::error::app bundle signed with the dev key, not the upload key"; exit 1; fi
+            signer="the Play upload key ($got)"
+          elif [ "$HAS_DEV_KEY" = "true" ]; then
+            if [ "$got" != "$DEV_CERT_SHA256" ]; then echo "::error::app bundle signed with $got, expected the dev key $DEV_CERT_SHA256"; exit 1; fi
+            signer="the dev key: testing only, not for Play upload"
+          else
+            signer="a throwaway debug key: testing only"
+          fi
+          # every ABI Play serves must be in it
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            unzip -l "$aab" | grep -q "base/lib/$abi/libapp.so" || { echo "::error::no $abi in the app bundle"; exit 1; }
+          done
+          short=$(git rev-parse --short HEAD)
+          name="ghostwave-app-${{ needs.version.outputs.name }}-${{ github.run_number }}-$short"
+          cp "$aab" "out/$name.aab"
+          (cd build/symbols && zip -qr "../../out/$name-symbols.zip" .)
+          {
+            echo "### App bundle built (Google Play)"
+            echo "Signed with $signer"
+            echo '```'
+            ls -l out/*.aab out/*-symbols.zip
+            sha256sum out/*.aab
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4.6.2
+        with:
+          name: ghostwave-app-aab
+          path: |
+            app/out/*.aab
+            app/out/*-symbols.zip
           retention-days: 14
           if-no-files-found: error
 
