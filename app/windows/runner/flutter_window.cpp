@@ -65,6 +65,23 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     case WM_FONTCHANGE:
       flutter_controller_->engine()->ReloadSystemFonts();
       break;
+    case WM_GETMINMAXINFO: {
+      // Below this the layout has no room (the app is laid out for phone
+      // widths and up). Sizes are logical pixels, scaled for the monitor,
+      // plus the window frame.
+      constexpr int kMinClientWidth = 400;
+      constexpr int kMinClientHeight = 600;
+      const UINT dpi = GetDpiForWindow(hwnd);
+      RECT frame{0, 0, MulDiv(kMinClientWidth, dpi, 96),
+                 MulDiv(kMinClientHeight, dpi, 96)};
+      AdjustWindowRectExForDpi(
+          &frame, static_cast<DWORD>(GetWindowLongPtr(hwnd, GWL_STYLE)), FALSE,
+          static_cast<DWORD>(GetWindowLongPtr(hwnd, GWL_EXSTYLE)), dpi);
+      auto* info = reinterpret_cast<MINMAXINFO*>(lparam);
+      info->ptMinTrackSize.x = frame.right - frame.left;
+      info->ptMinTrackSize.y = frame.bottom - frame.top;
+      return 0;
+    }
   }
 
   return Win32Window::MessageHandler(hwnd, message, wparam, lparam);
