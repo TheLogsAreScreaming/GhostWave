@@ -40,6 +40,9 @@ def verify_esp(directory, board_id, flash_size):
         if path.is_symlink() or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
             raise ValueError(f'Checksum mismatch: {name}')
     image = (directory / 'firmware-merged.bin').read_bytes()
-    if not 0x10000 < len(image) <= flash_size or image[0] != 0xE9:
+    # The bootloader (magic 0xE9) sits at 0 on the ESP32-S3 but at 0x1000 on
+    # the original ESP32, whose merged image starts with erased flash (0xFF).
+    boot = 0x1000 if builds[0]['chipFamily'] == 'ESP32' else 0
+    if not 0x10000 < len(image) <= flash_size or image[boot] != 0xE9 or any(b != 0xFF for b in image[:boot]):
         raise ValueError('Invalid ESP32 merged image size or header')
     return provenance

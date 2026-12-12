@@ -29,6 +29,29 @@ class Bundles(unittest.TestCase):
     def test_valid(self):
         self.assertEqual(self.verify()['commit'], self.commit)
 
+    def use_image(self, image, chip):
+        (self.root / 'firmware-merged.bin').write_bytes(image)
+        self.manifest['builds'][0]['chipFamily'] = chip
+        (self.root / 'install.json').write_text(json.dumps(self.manifest))
+        self.provenance['sha256'] = {n: hashlib.sha256((self.root / n).read_bytes()).hexdigest() for n in ['install.json', 'firmware-merged.bin']}
+        self.save()
+
+    def test_classic_esp32_bootloader_at_0x1000(self):
+        self.use_image(b'\xff' * 0x1000 + b'\xe9' + b'\xff' * 0x10000, 'ESP32')
+        self.assertEqual(self.verify()['commit'], self.commit)
+
+    def test_classic_esp32_without_bootloader(self):
+        self.use_image(b'\xff' * 0x12000, 'ESP32')
+        with self.assertRaisesRegex(ValueError, 'header'): self.verify()
+
+    def test_classic_esp32_junk_before_bootloader(self):
+        self.use_image(b'\x00' + b'\xff' * 0xfff + b'\xe9' + b'\xff' * 0x10000, 'ESP32')
+        with self.assertRaisesRegex(ValueError, 'header'): self.verify()
+
+    def test_s3_bootloader_must_be_at_0(self):
+        self.use_image(b'\xff' * 0x1000 + b'\xe9' + b'\xff' * 0x10000, 'ESP32-S3')
+        with self.assertRaisesRegex(ValueError, 'header'): self.verify()
+
     def test_corrupt_payload(self):
         (self.root / 'firmware-merged.bin').write_bytes(b'bad')
         with self.assertRaisesRegex(ValueError, 'Checksum'): self.verify()
