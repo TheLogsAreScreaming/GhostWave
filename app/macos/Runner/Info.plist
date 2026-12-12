@@ -34,5 +34,8 @@
 	<string>MainMenu</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<!-- Impeller garbles text and icons on some Mac GPUs (seen on an Intel UHD 630 + Radeon Pro 5300M MacBook Pro); use the Skia renderer -->
+	<key>FLTEnableImpeller</key>
+	<false/>
 </dict>
 </plist>
