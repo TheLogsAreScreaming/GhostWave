@@ -10,6 +10,8 @@
     <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation"/>
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false"/>
+    <!-- USB radios (usb_serial): optional, so phones without USB host still install -->
+    <uses-feature android:name="android.hardware.usb.host" android:required="false"/>
     <!-- Notifications for DMs and SOS while backgrounded (Android 13+ asks at runtime) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <!-- Optional background connection (Settings). connectedDevice covers a node on

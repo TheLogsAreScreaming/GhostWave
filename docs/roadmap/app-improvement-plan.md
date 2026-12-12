@@ -45,14 +45,14 @@ separate files, each merged only after its checks pass.
 
 ## Next, in order
 
-1. **Firmware release with protocol 1.17**, so boards send the relay count (#351). Bump `GW_FW_VERSION`
-   in its own PR, as with #319.
-2. **USB serial link.** Desktop and Android can only reach the node over Bluetooth or the network. A
-   serial transport behind the same `Transport` interface; needs a radio on a cable to test.
-3. **Node pictures in the backup.** Photos are left out today (a backup is meant to stay small).
+1. **Node pictures in the backup.** Photos are left out today (a backup is meant to stay small).
    Optional, if a size cap and a clear setting are acceptable.
-4. **Obfuscated Play builds.** `--obfuscate` on the app bundle, after a full test pass on an
+2. **Obfuscated Play builds.** `--obfuscate` on the app bundle, after a full test pass on an
    obfuscated build (anything that relies on type names would break).
+
+Done since the last update: firmware 0.1.0-dev.18 with the relay count (#353), and the USB cable
+link: the node serves the app on its console port next to Bluetooth, and the app connects over USB
+on macOS, Windows, Linux and Android (`docs/CLIENT_PROTOCOL.md` §10). It needs firmware dev.19.
 
 ## Needs the owner
 
@@ -66,6 +66,8 @@ separate files, each merged only after its checks pass.
     SARNEG words come back).
   - Mac: open the disk image, drag the app to Applications, start it (right-click, Open while unsigned);
     drag the window small; quit and reopen (same place).
+  - USB: plug a board into the Mac and into an Android phone (OTG cable), connect, chat, unplug
+    and plug in again (it reconnects).
   - Radios: a message across one or more relays shows the right count; a coverage walk, then the
     squares and the KML file in Google Earth; Mesh health on a live mesh; the Daylight theme outdoors.
   - Windows: run the installer on a PC without the Visual C++ redistributable; start, upgrade over the

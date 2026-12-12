@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../link/ble.dart';
+import '../link/usb_serial.dart';
 import '../link/contact_card.dart';
 import '../link/node_link.dart';
 import 'mesh_alerts.dart';
@@ -47,7 +48,7 @@ BackgroundNotice? backgroundNoticeFor(LinkState s, {String? radio}) => switch (s
   ),
   LinkConnecting(:final target) || LinkWaiting(:final target) => BackgroundNotice(
     'GhostWave reconnecting',
-    radio ?? BleNodeRef.tryParse(target)?.name ?? target,
+    radio ?? BleNodeRef.tryParse(target)?.name ?? UsbNodeRef.tryParse(target)?.label ?? target,
   ),
   LinkIdle() || LinkFailed() || LinkNeedsPin() => null,
 };

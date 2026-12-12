@@ -49,7 +49,10 @@ const String kBuildCommit = String.fromEnvironment('GW_COMMIT');
 
 final packageInfoProvider = FutureProvider<PackageInfo>((ref) => PackageInfo.fromPlatform());
 
-/// Registers the bundled fonts' SIL OFL licenses with the license page.
+const String _libserialportLicense = 'assets/licenses/libserialport-LGPL-3.0.txt';
+
+/// Registers the bundled fonts' SIL OFL licenses, and libserialport's LGPL,
+/// with the license page.
 void registerFontLicenses() {
   LicenseRegistry.addLicense(() async* {
     for (final (family, folder) in const [
@@ -60,6 +63,8 @@ void registerFontLicenses() {
       final text = await rootBundle.loadString('assets/fonts/$folder/OFL.txt');
       yield LicenseEntryWithLineBreaks([family], text);
     }
+    // USB radios on macOS, Windows and Linux (packages/flutter_libserialport)
+    yield LicenseEntryWithLineBreaks(['libserialport'], await rootBundle.loadString(_libserialportLicense));
   });
 }
 

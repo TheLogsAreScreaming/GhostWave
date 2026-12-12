@@ -16,6 +16,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../link/ble.dart';
 import '../link/contact_card.dart';
 import '../link/node_link.dart';
+import '../link/usb_serial.dart';
 import 'mesh_controller.dart';
 import 'providers.dart';
 
@@ -82,7 +83,7 @@ class SavedRadio {
     );
   }
 
-  /// How the app reaches it: `ble:<id>|<name>` or `host:port`.
+  /// How the app reaches it: `ble:<id>|<name>`, `usb:<port>|<label>` or `host:port`.
   final String address;
 
   /// The user's name for it on this phone; empty for none.
@@ -103,6 +104,12 @@ class SavedRadio {
   /// Whether it is reached over Bluetooth.
   bool get isBluetooth => BleNodeRef.tryParse(address) != null;
 
+  /// Whether it is reached over a USB cable.
+  bool get isUsb => UsbNodeRef.tryParse(address) != null;
+
+  /// The serial port for it, or null if it isn't on a cable.
+  String? get usbPort => UsbNodeRef.tryParse(address)?.port;
+
   /// The phone's Bluetooth address (device ID) for it, or null on a network link.
   String? get bluetoothId => BleNodeRef.tryParse(address)?.id;
 
@@ -118,7 +125,7 @@ class SavedRadio {
     if (nodeName.isNotEmpty) return nodeName;
     final ble = BleNodeRef.tryParse(address);
     if (ble != null) return ble.name;
-    return idHex ?? address;
+    return idHex ?? UsbNodeRef.tryParse(address)?.label ?? address;
   }
 
   /// Copy with changes.

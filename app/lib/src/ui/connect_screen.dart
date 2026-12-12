@@ -10,11 +10,13 @@ import '../link/ble.dart';
 import '../link/contact_card.dart';
 import '../link/node_link.dart';
 import '../link/transport.dart';
+import '../link/usb_serial.dart';
 import 'ble_scan_screen.dart';
 import 'connection_health.dart';
 import 'format.dart';
 import 'my_radios_screen.dart';
 import 'theme.dart';
+import 'usb_ports_screen.dart';
 import 'widgets.dart';
 
 /// Enter the node's `host:port`, connect, see the link state.
@@ -34,7 +36,7 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
   void initState() {
     super.initState();
     final saved = ref.read(nodeAddressProvider);
-    _address = TextEditingController(text: saved == null || BleNodeRef.tryParse(saved) != null ? '' : saved);
+    _address = TextEditingController(text: saved == null || TcpAddress.tryParse(saved) == null ? '' : saved);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       if (ref.read(nodeLinkProvider).state case final LinkNeedsPin s) unawaited(askForPin(context, ref, s));
@@ -65,7 +67,7 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
 
   Future<void> _connect() async {
     final saved = ref.read(nodeAddressProvider);
-    if (_address.text.trim().isEmpty && saved != null && BleNodeRef.tryParse(saved) != null) {
+    if (_address.text.trim().isEmpty && saved != null && TcpAddress.tryParse(saved) == null) {
       setState(() => _error = null);
       await ref.read(nodeAddressProvider.notifier).connectAddress(saved);
       return;
@@ -102,7 +104,7 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
               const SignalPanel(
                 icon: Icons.settings_input_antenna,
                 title: 'Connect your radio',
-                detail: 'Find a nearby Bluetooth radio or enter a network address.',
+                detail: 'Find a nearby Bluetooth radio, use a USB cable, or enter a network address.',
               ),
               const SizedBox(height: GwSpace.lg),
               FilledButton.icon(
@@ -111,6 +113,15 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
                 icon: const Icon(Icons.bluetooth_searching),
                 label: const Text('Find Bluetooth nodes'),
               ),
+              if (ref.watch(serialPortsProvider) != null) ...[
+                const SizedBox(height: GwSpace.sm),
+                OutlinedButton.icon(
+                  onPressed: () =>
+                      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const UsbPortsScreen())),
+                  icon: const Icon(Icons.usb),
+                  label: const Text('Connect with a USB cable'),
+                ),
+              ],
               const SectionLabel('Network address'),
               TextField(
                 controller: _address,
@@ -289,12 +300,19 @@ class _RecentNodes extends ConsumerWidget {
                     ? Icons.radio_button_checked
                     : BleNodeRef.tryParse(r.address) != null
                     ? Icons.bluetooth
+                    : UsbNodeRef.tryParse(r.address) != null
+                    ? Icons.usb
                     : Icons.history,
               ),
               title: Text(r.label),
               subtitle: Text(
                 [
-                  if (BleNodeRef.tryParse(r.address) != null) 'Bluetooth' else if (r.nodeId != null) r.address,
+                  if (BleNodeRef.tryParse(r.address) != null)
+                    'Bluetooth'
+                  else if (UsbNodeRef.tryParse(r.address) case final u?)
+                    'USB ${u.port}'
+                  else if (r.nodeId != null)
+                    r.address,
                   'used ${timeAgo(r.lastUsed)}',
                 ].join(' · '),
                 style: GwText.mono.copyWith(fontSize: 12),

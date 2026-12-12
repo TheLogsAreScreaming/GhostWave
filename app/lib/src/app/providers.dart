@@ -16,6 +16,8 @@ import '../link/contact_card.dart';
 import '../link/node_link.dart';
 import '../link/session.dart';
 import '../link/transport.dart';
+import '../link/usb_serial.dart';
+import '../link/usb_serial_platform.dart';
 
 /// Shared preferences, loaded before `runApp` and injected in `main`.
 final sharedPrefsProvider = Provider<SharedPreferences>(
@@ -182,7 +184,7 @@ class RecentNode {
 
   /// "N1 (9d66916b)", or the address before the first successful connect.
   String get label {
-    if (nodeId == null) return BleNodeRef.tryParse(address)?.name ?? address;
+    if (nodeId == null) return BleNodeRef.tryParse(address)?.name ?? UsbNodeRef.tryParse(address)?.label ?? address;
     final id = nodeIdHex(nodeId!);
     return name.isEmpty ? id : '$name ($id)';
   }
@@ -254,6 +256,10 @@ final recentNodesProvider = NotifierProvider<RecentNodesNotifier, List<RecentNod
 /// The phone's Bluetooth; tests override it.
 final bleRadioProvider = Provider<BleRadio>((ref) => const UniversalBleRadio());
 
+/// The device's serial ports for USB radios, or null where there are none
+/// (iOS); tests override it.
+final serialPortsProvider = Provider<SerialPorts?>((ref) => platformSerialPorts());
+
 /// Saved node address (`host:port`, or `ble:<id>|<name>`), remembered between launches.
 class NodeAddressNotifier extends Notifier<String?> {
   static const _key = 'node_address';
@@ -274,6 +280,11 @@ class NodeAddressNotifier extends Notifier<String?> {
   Transport? _transportFor(String address) {
     final ble = BleNodeRef.tryParse(address);
     if (ble != null) return BleTransport(ble, ref.read(bleRadioProvider));
+    final usb = UsbNodeRef.tryParse(address);
+    if (usb != null) {
+      final ports = ref.read(serialPortsProvider);
+      return ports == null ? null : UsbTransport(usb, ports);
+    }
     final tcp = TcpAddress.tryParse(address);
     return tcp == null ? null : ref.read(transportFactoryProvider)(tcp);
   }
