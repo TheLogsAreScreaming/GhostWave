@@ -4,6 +4,6 @@ import Foundation
 
 public class FlutterLibserialportPlugin: NSObject, FlutterPlugin {
   public static func register(with registrar: FlutterPluginRegistrar) {
-    setenv("LIBSERIALPORT_PATH", Bundle.main.privateFrameworksPath! + "/libserialport.framework/libserialport", 0);
+    setenv("LIBSERIALPORT_PATH", Bundle.main.privateFrameworksPath! + "/flutter_libserialport.framework/flutter_libserialport", 0);
   }
 }
