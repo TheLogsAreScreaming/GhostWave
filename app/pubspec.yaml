@@ -52,6 +52,10 @@ dependencies:
   cryptography: ^2.9.0
   share_plus: ^13.3.1
   image_picker: ^1.2.4
+  # desktop-only copy, see packages/flutter_libserialport/GHOSTWAVE.md
+  flutter_libserialport:
+    path: packages/flutter_libserialport
+  usb_serial: ^0.6.0
 
 dev_dependencies:
   flutter_test:
@@ -80,6 +84,8 @@ flutter:
     - assets/fonts/space_grotesk/OFL.txt
     - assets/fonts/inter/OFL.txt
     - assets/fonts/jetbrains_mono/OFL.txt
+    # libserialport (USB radios on desktop), LGPL 3.0
+    - assets/licenses/libserialport-LGPL-3.0.txt
 
   # Bundled fonts, SIL Open Font License 1.1; sources and versions in assets/fonts/NOTICE.md.
   fonts:

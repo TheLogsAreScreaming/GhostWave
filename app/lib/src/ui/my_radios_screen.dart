@@ -114,7 +114,12 @@ class RadioTile extends ConsumerWidget {
       if (radio.nickname.isNotEmpty && radio.nodeName.isNotEmpty) 'Node name ${radio.nodeName}',
       [?radio.board, if (radio.idHex != null) 'ID ${radio.idHex}'].join(' · '),
       [
-        if (radio.isBluetooth) 'Bluetooth' else 'Network ${radio.address}',
+        if (radio.isBluetooth)
+          'Bluetooth'
+        else if (radio.usbPort != null)
+          'USB ${radio.usbPort}'
+        else
+          'Network ${radio.address}',
         if (radio.lastConnected != null) 'last connected ${timeAgo(radio.lastConnected!)}',
       ].join(' · '),
       if (!dense && radio.bluetoothId != null) 'Bluetooth address ${radio.bluetoothId}',

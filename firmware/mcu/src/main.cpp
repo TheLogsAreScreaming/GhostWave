@@ -32,6 +32,7 @@
 #include "ui.h"
 #if GW_HAS_BLE
 #include "ble_link.h"
+#include "usb_link.h"
 #include "ghostwave/client_handler.h"
 #endif
 
@@ -127,7 +128,7 @@ std::string word(std::string& rest) {
 }
 
 #if GW_HAS_BLE
-gw::client::Handler* g_link = nullptr;   // the app link, once BLE is up
+gw::client::Handler* g_link = nullptr;   // the app link (BLE and USB), once set up
 #define GW_LINK(call) \
   do {                 \
     if (g_link) g_link->call; \
@@ -369,6 +370,8 @@ size_t g_tableBudget = 0;
 std::string g_cmdLine, g_gpsLine;
 #if GW_HAS_BLE
 gw::mcu::BleLink g_ble;
+gw::mcu::UsbLink g_usb;
+gw::client::TransportMux g_links;   // BLE and USB behind one handler
 std::unique_ptr<gw::client::Handler> g_handler;
 std::map<uint32_t, std::array<uint8_t, 32>> g_edKeys;   // Ed25519 keys the app pinned (saved: /gw/edkeys)
 
@@ -457,7 +460,8 @@ void printStatus() {
                 static_cast<unsigned>(gw::mcu::ui::batteryPct()));
 #endif
 #if GW_HAS_BLE
-  Serial.printf("%s; %u app events held\n", g_ble.describe().c_str(), static_cast<unsigned>(g_handler->queued()));
+  Serial.printf("%s; USB app %s; %u app events held\n", g_ble.describe().c_str(),
+                g_usb.connected() ? "connected" : "none", static_cast<unsigned>(g_handler->queued()));
 #endif
 }
 
@@ -959,7 +963,12 @@ void handleCommand(std::string line) {
 
 void pollSerial() {
   while (Serial.available()) {
-    char c = static_cast<char>(Serial.read());
+    const int b = Serial.read();
+    if (b < 0) break;
+#if GW_HAS_BLE
+    if (!g_usb.feed(static_cast<uint8_t>(b), nowMs())) continue;   // an app frame
+#endif
+    char c = static_cast<char>(b);
     if (c == '\r' || c == '\n') {
       if (!g_cmdLine.empty()) handleCommand(g_cmdLine);
       g_cmdLine.clear();
@@ -1119,8 +1128,12 @@ void startBle() {
   hooks.getSettings = fillSettings;
   hooks.setSettings = applySettings;
   // 32 held events, not ghostwaved's 64: each can hold a 128-byte text in RAM.
-  g_handler.reset(new gw::client::Handler(*g_router, self, g_pos, hooks, g_bootMs, g_ble, 32));
+  g_links.add(&g_ble);
+  g_links.add(&g_usb);
+  g_handler.reset(new gw::client::Handler(*g_router, self, g_pos, hooks, g_bootMs, g_links, 32));
   g_ble.attach(g_handler.get());
+  g_usb.attach(g_handler.get());
+  g_link = g_handler.get();   // the USB link works even if BLE fails below
   char pin[7];
   gw::mcu::loadBlePin(pin);
   if (g_ble.begin(name, g_set.bleOn, pin)) {
@@ -1131,7 +1144,6 @@ void startBle() {
       g_ble.clearBonds();
       Serial.println("BLE: first boot, cleared pairings from earlier firmware; forget this node on old phones");
     }
-    g_link = g_handler.get();
     Serial.printf("BLE \"%s\" %s\n", name, g_set.bleOn ? "advertising; pair with the key from `ble pin`" : "off (ble on)");
   } else {
     Serial.println("BLE failed to start");
@@ -1359,7 +1371,7 @@ void pollBoardIo(uint64_t now) {
   using Ev = gw::mcu::ButtonGesture::Event;
   gw::Router& r = *g_router;
 #if GW_HAS_BLE
-  const bool phone = g_ble.connected();
+  const bool phone = g_ble.connected() || g_usb.connected();
 #else
   const bool phone = false;
 #endif
@@ -1442,6 +1454,7 @@ void gwLoop() {
   }
 #if GW_HAS_BLE
   g_ble.poll(now);
+  g_usb.poll(now);
 #endif
 #if GW_HAS_UI
   pollUi(now);

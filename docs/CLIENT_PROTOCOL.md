@@ -41,7 +41,7 @@ requests with `UNKNOWN_REQUEST`. An older app ignores the new fields and events.
 |---|---|---|
 | TCP | done (`ghostwaved`) | Off by default. `--client-tcp 4403` listens on 127.0.0.1:4403. A host must be named explicitly to listen anywhere else (see §7). Up to 4 clients at once. |
 | BLE | done (nRF52 boards; ESP32 boards from dev.10, untested) | A GhostWave GATT service: the app writes frames to ToRadio, the node notifies on FromRadio. The same frames, unchanged. Pairing required. See §9. The same service and pairing on both. |
-| USB serial | planned | The same frames. Garbage before a magic is skipped, so boot logs on the same port are harmless. |
+| USB serial | done (MCU boards, firmware dev.19) | The same frames on the console port, 115200 baud. No PIN. See §10. |
 
 All transports carry one byte stream in each direction, made of frames.
 
@@ -459,3 +459,28 @@ core. The bytes are the §2 frames, unchanged; BLE only carries them.
 - `SetOwnPosition` sets the node's position from the phone's GPS. It is not saved: after a reboot the
   node falls back to the position stored with `setpos` on the CLI, if any.
 - The serial CLI keeps working while a phone is connected. Both drive the same router.
+
+## 10. USB serial transport
+
+The app can reach an MCU board over its USB cable: the port the text console uses, at 115200 baud
+(8N1). Frames and console text share it in both directions.
+
+- **Node, incoming:** a frame starts with the magic `0x94 0xC3`, which console text never contains,
+  and the length prefix says where it ends, so a `\n` inside a frame is never a console line. Every
+  other byte goes to the console. A header announcing a length of 0 or over 192 is dropped, and a
+  frame that stops arriving for a second is dropped, so the console is never stuck.
+- **Node, outgoing:** frames and log lines are written to the same port, each whole. The app's
+  `FrameReader` skips the text between frames.
+- **Session:** the port has no connect or disconnect the node can see. A session starts with the
+  first frame (fresh connection state, like a new BLE connection) and ends after 60 s with no frame,
+  so the app's 15 s heartbeat keeps it open. Events are held while no session is open and replayed on
+  `Hello`, as on BLE.
+- **No PIN:** a cable is physical access, and the console on the same port already controls the node.
+- **DTR and RTS on:** on boards with a USB-serial chip (Heltec V3, T-Beam and others) DTR and RTS
+  drive the reset and boot pins. With both on, as a port opens by default, the board keeps running;
+  switching either one alone restarts it or holds the boot pin. The app opens the port with both on
+  and never changes them. A board that restarts anyway misses the first `Hello`, and the app's usual
+  retry connects once it is up.
+- **One handler:** BLE and USB connections are served by the same handler at once; an event goes to
+  every connected app.
+
