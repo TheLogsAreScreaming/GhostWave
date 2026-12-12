@@ -37,7 +37,7 @@ class SerialSplitter {
   // Feeds one byte. Console: pass `b` to the console. Held: part of a frame,
   // nothing to do yet. Frame: a whole frame (header included) is in frame().
   Out feed(uint8_t b, uint64_t nowMs) {
-    if (state_ != State::Idle && nowMs - lastMs_ > kStallMs) state_ = State::Idle;
+    if (state_ != State::Idle && nowMs > lastMs_ && nowMs - lastMs_ > kStallMs) state_ = State::Idle;
     lastMs_ = nowMs;
     switch (state_) {
       case State::Idle:
@@ -110,9 +110,11 @@ class SerialSession {
     open_ = true;
     return true;
   }
-  // True once if the session just timed out.
+  // True once if the session just timed out. `nowMs` may be a little behind
+  // the time of the last frame (the main loop reads the clock before the
+  // serial port does): that is not idle.
   bool expired(uint64_t nowMs) {
-    if (!open_ || nowMs - lastRx_ < kIdleMs) return false;
+    if (!open_ || nowMs < lastRx_ || nowMs - lastRx_ < kIdleMs) return false;
     open_ = false;
     return true;
   }

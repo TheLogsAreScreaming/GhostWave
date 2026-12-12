@@ -128,6 +128,16 @@ void testSession() {
   CHECK(s.onFrame(999999));   // the app came back: a new session
   s.close();
   CHECK(!s.open());
+  // the loop's clock reading can be a little older than the frame's: not idle
+  SerialSession t;
+  CHECK(t.onFrame(5000));
+  CHECK(!t.expired(4990));
+  CHECK(t.open());
+  // nor does an older reading stall a frame in progress
+  SerialSplitter sp;
+  const Bytes f = helloFrame();
+  run(sp, Bytes(f.begin(), f.begin() + 6), 5000);
+  CHECK(run(sp, Bytes(f.begin() + 6, f.end()), 4990).frames.size() == 1);
 }
 
 struct Part : Transport {
