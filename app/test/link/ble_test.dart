@@ -266,7 +266,7 @@ void main() {
       link.connect(BleTransport(node, radio));
       fa.flushMicrotasks();
       expect(link.state, isA<LinkFailed>());
-      expect((link.state as LinkFailed).reason, allOf(contains('forget'), contains('654321')));
+      expect((link.state as LinkFailed).reason, allOf(contains('forget'), contains('passkey the node shows')));
       fa.elapse(const Duration(minutes: 2));
       expect(radio.links, hasLength(1)); // no retry loop
       link.dispose();

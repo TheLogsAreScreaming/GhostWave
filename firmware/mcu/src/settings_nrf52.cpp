@@ -374,7 +374,7 @@ bool blePinValid(const char* pin) {
 }
 
 void loadBlePin(char out[7]) {
-  std::strcpy(out, kDefaultBlePin);
+  out[0] = 0;
   Adafruit_LittleFS_Namespace::File f(InternalFS);
   if (!f.open(kBlePinPath, Adafruit_LittleFS_Namespace::FILE_O_READ)) return;
   char b[7] = {0};
@@ -383,6 +383,7 @@ void loadBlePin(char out[7]) {
 }
 
 bool saveBlePin(const char* pin) {
+  if (pin && !pin[0]) return InternalFS.remove(kBlePinPath) || !InternalFS.exists(kBlePinPath);
   if (!blePinValid(pin)) return false;
   InternalFS.remove(kBlePinPath);
   Adafruit_LittleFS_Namespace::File f(InternalFS);

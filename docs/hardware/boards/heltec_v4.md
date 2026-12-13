@@ -4,7 +4,7 @@
 
 Build env: `heltec_v4` (`cd firmware/mcu && pio run -e heltec_v4`). Pins come from meshtastic/firmware @ 771efca, `variants/esp32s3/heltec_v4 and src/mesh/LoRaFEMInterface.cpp`.
 
-From `firmware/mcu`, flash with `pio run -e heltec_v4 -t upload`. If several serial devices are attached, select this board explicitly with `--upload-port PORT`. Close any serial monitor before uploading. The phone app connects over Bluetooth (pairing key `654321`), as on the nRF boards. Built, not yet tried on this board.
+From `firmware/mcu`, flash with `pio run -e heltec_v4 -t upload`. If several serial devices are attached, select this board explicitly with `--upload-port PORT`. Close any serial monitor before uploading. The phone app connects over Bluetooth, as on the nRF boards. Each pairing uses a new random key, shown on the screen or printed on the USB serial console (`ble pin <6 digits>` sets a fixed key). Built, not yet tried on this board.
 
 Fit the antenna first, then type `tx on`: a fresh board only receives until you do. The PRG button turns the screen page (or wakes a dark screen). It does not start an SOS: it shares a line with the USB serial chip, so an open serial terminal can hold it down. Start an SOS from the app or with `sos`. GPS is not used yet.
 

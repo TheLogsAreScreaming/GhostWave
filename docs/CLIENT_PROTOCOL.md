@@ -33,6 +33,7 @@ requests with `UNKNOWN_REQUEST`. An older app ignores the new fields and events.
 | 8 | `SetTx` (27): turn the node's transmitter on or off from the app, saved, as `tx on`/`tx off`. Nodes without a transmit switch (ghostwaved) answer `UNKNOWN_REQUEST`. |
 | 7 | signal strength: `rssi_dbm` on `TextMessage`, `Delivered`, `Neighbor` and `ChannelMessage`; `Status.last_rssi_dbm` and `last_heard_s` |
 | 1 | group channels (`SendChannelText`, `AddChannel`, `RemoveChannel`, `ListChannels`, `ChannelMessage`, `Channel`, `ChannelsEnd`, `NodeInfo.max_channel_text_bytes`, error `CHANNEL_LIMIT`) and `SetName` |
+| 19 | `Settings.ble_pin` may be empty: a new random passkey for each pairing, shown on the node (the default; §7). Setting it empty goes back to random keys. Older nodes report their fixed key (`654321` by default) and refuse an empty one with `BAD_ARGUMENT`. |
 | 18 | `Delivered.proof` (5) and `SosAckReceived.proof` (3): how a receipt was proven (DESIGN §9.1.2). `Delivered`: 0 = no proof (an older node's receipt), 1 = MAC under the channel key (any channel member could forge it), 2 = MAC under the DM key. A message can get a second `Delivered` with a higher proof; keep the best. `SosAckReceived`: 0 = unsigned (an older responder), 1 = signed by a key the node did not hold (shows which key acked, not that the responder is genuine), 2 = signed by the key the node already holds for that responder. Absent (0) on older nodes. |
 | 17 | `TextMessage.relays` (6): how many relays a direct message passed through before this node heard it; 0 when it came straight from the sender. Exact: every node starts data frames at the fixed hop limit (15) and each relay counts down by one. Absent on older nodes. Not on `ChannelMessage`, whose flood radius is the sender's setting. |
 
@@ -370,10 +371,14 @@ Encrypted-link vector: PIN `424242`, `nonce` = bytes 00..0f, node secret = bytes
 - **Why not on BLE:** the PIN applies to TCP only. BLE already requires an encrypted, passkey-paired link
   (below), and a second PIN would add a step with no added protection.
 - **BLE:** every attribute needs an encrypted, passkey-paired link, so a phone must pair before it can
-  read, write or subscribe. The default key is the public `654321` on every board, chosen so boards with
-  no screen can be paired without a computer. A static key forces legacy pairing, not LE Secure
-  Connections, so anyone in range who knows the key can pair, and someone recording a pairing could
-  decrypt that link. Change it with `ble pin <6 digits>`. The mesh's end-to-end encryption is separate. See §9.
+  read, write or subscribe. By default (firmware after 0.1.0-dev.19) the node draws a **new random
+  6-digit passkey for each pairing**. It shows the passkey on its screen, and on boards without a screen
+  only on the USB serial console (`BLE pairing: enter passkey ...`), and the pairing is LE Secure
+  Connections. Until dev.19 every board used the public key `654321`, so any phone in range could pair.
+  A fixed key can still be set with `ble pin <6 digits>` (or `Settings.ble_pin`), and `ble pin random`
+  goes back to random keys. A fixed key lets a board without a screen pair away from a computer, but it
+  forces legacy pairing: anyone who knows the key can pair, and someone recording the pairing could
+  decrypt that link. The mesh's end-to-end encryption is separate. See §9.
 - **Keys:** private keys never cross the link. `NodeInfo` and `Contact` carry public keys only.
 
 ## 8. Notes for the Flutter app (Part 2)
@@ -411,10 +416,12 @@ core. The bytes are the §2 frames, unchanged; BLE only carries them.
   for 30 s after boot or a disconnect, then every 1 s.
 - **One phone at a time.** While one is connected the node does not advertise.
 - **Security:** both characteristics and FromRadio's CCCD need an encrypted link with MITM protection
-  (`SECMODE_ENC_WITH_MITM`, legacy pairing: see §7). A request before pairing gets ATT "insufficient
+  (`SECMODE_ENC_WITH_MITM`; see §7). A request before pairing gets ATT "insufficient
   authentication", which makes iOS and Android start pairing. The node has display-only IO
-  capability. The passkey is fixed: `654321` unless changed with `ble pin` (takes effect on reboot), and the phone
-  types it in. Bonds are kept in the
+  capability and the phone types the passkey in. By default the passkey is new and random for each
+  pairing (LE Secure Connections): the Bluetooth stack draws it (the SoftDevice on nRF52, `esp_random()`
+  on ESP32), and the node shows it on its screen and prints it on the serial console. With a fixed key
+  from `ble pin` (takes effect on reboot), pairing is legacy pairing with that key. Bonds are kept in the
   node's internal flash, so a bonded phone reconnects without a passkey. `ble clear` on the CLI forgets
   every bond. The phone must then forget the node too.
 

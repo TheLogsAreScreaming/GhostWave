@@ -56,7 +56,7 @@ void main() {
 
     test('a failed pairing points at the key', () {
       expect(
-        titles(const LinkFailed('n', 'Bluetooth pairing failed. The passkey is 654321 unless it was changed')).first,
+        titles(const LinkFailed('n', 'Bluetooth pairing failed. Type the passkey the node shows')).first,
         'Check the pairing key',
       );
     });

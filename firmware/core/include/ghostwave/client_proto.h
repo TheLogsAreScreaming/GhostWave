@@ -37,7 +37,8 @@ constexpr uint8_t kProtocolVersion = 1;
 // 16: PowerOff (the node powers itself off, as the `poweroff` console command).
 // 17: TextMessage.relays (how many relays a direct message passed through).
 // 18: Delivered.proof and SosAckReceived.proof (how a receipt was proven).
-constexpr uint32_t kProtocolMinor = 18;
+// 19: Settings.ble_pin may be empty: a random passkey for each pairing.
+constexpr uint32_t kProtocolMinor = 19;
 constexpr size_t kFrameHeader = 4;
 // Whole frame, header included. 180 fits one BLE write at ATT MTU 185 (the
 // smallest a current iPhone negotiates), so a frame is never split there.

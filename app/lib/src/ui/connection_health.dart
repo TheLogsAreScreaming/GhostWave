@@ -77,13 +77,13 @@ List<Tip> troubleshootingFor(LinkState state, {required bool bluetooth}) {
   if (reason.contains('old bluetooth pairing') || reason.contains('characteristic')) {
     add(
       'Forget the old pairing',
-      'Open Android Settings → Bluetooth, tap the gear next to the node and choose Forget. Then connect here again and pair with 654321.',
+      'Open Android Settings → Bluetooth, tap the gear next to the node and choose Forget. Then connect here again and type the passkey the node shows.',
     );
   }
   if (reason.contains('pairing failed') || reason.contains('passkey')) {
     add(
       'Check the pairing key',
-      'GhostWave boards ship with 654321. A board with a screen also shows its key. If someone changed it, use theirs.',
+      'The node makes a new 6-digit key for each pairing: on its screen, or on its USB serial console if it has no screen. If someone set a fixed key on it, use that.',
     );
     add(
       'Forget and pair again',

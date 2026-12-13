@@ -56,6 +56,8 @@ void onDisconnect(uint16_t, uint8_t reason) {
   ++g_disconnects;
 }
 
+// Random mode: the SoftDevice draws a new passkey for each pairing and hands it
+// here to show. Fixed mode: it is the saved key.
 bool onPasskey(uint16_t, uint8_t const passkey[6], bool) {
   Serial.printf("BLE pairing: enter passkey %.6s on the phone\n", reinterpret_cast<const char*>(passkey));
 #if GW_HAS_OLED
@@ -92,14 +94,16 @@ bool BleLink::begin(const std::string& name, bool enabled, const char* pin) {
   Bluefruit.Periph.setConnectCallback(onConnect);
   Bluefruit.Periph.setDisconnectCallback(onDisconnect);
 
-  // MITM by passkey entry with a fixed key, so a board with no screen can be
-  // paired without a computer. A static passkey forces legacy pairing (the
-  // SoftDevice cannot do LE Secure Connections with one); see CLIENT_PROTOCOL §7.
-  // Bonds go to InternalFS.
+  // MITM by passkey entry, the node displaying (CLIENT_PROTOCOL §9). By
+  // default no key is set: the SoftDevice draws a random passkey for every
+  // pairing, onPasskey shows it on the screen and the console, and the pairing
+  // is LE Secure Connections. A fixed key (`ble pin`, for boards without a
+  // screen) forces legacy pairing: the SoftDevice cannot do LE Secure
+  // Connections with a static passkey. Bonds go to InternalFS.
   Bluefruit.Security.setIOCaps(true, false, false);
   Bluefruit.Security.setMITM(true);
-  std::strncpy(g_pin, pin, sizeof g_pin - 1);
-  if (!Bluefruit.Security.setPIN(g_pin)) Serial.println("BLE: could not set the pairing key");
+  std::strncpy(g_pin, pin ? pin : "", sizeof g_pin - 1);
+  if (g_pin[0] && !Bluefruit.Security.setPIN(g_pin)) Serial.println("BLE: could not set the pairing key");
   Bluefruit.Security.setPairPasskeyCallback(onPasskey);
   Bluefruit.Security.setPairCompleteCallback(onPairComplete);
   Bluefruit.Security.setSecuredCallback(onSecured);

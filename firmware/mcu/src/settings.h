@@ -56,12 +56,16 @@ bool savePsk(const Settings& s);
 bool saveRadio(const Settings& s);   // power, frequency and region
 bool saveFlags(const Settings& s);
 bool saveBle(const Settings& s);
-// The Bluetooth pairing key (nRF52 builds), 6 digits. Kept in its own file so that adding it
-// did not change the settings format boards already have saved.
-constexpr const char* kDefaultBlePin = "654321";
-void loadBlePin(char out[7]);   // the saved key, or the default
-bool saveBlePin(const char* pin);
-bool blePinValid(const char* pin);
+// The Bluetooth pairing key. Empty, the default: a new random passkey for each
+// pairing, shown on the board's screen and the serial console (LE Secure
+// Connections). 6 digits: that fixed key, set with `ble pin` or from the app,
+// for boards without a screen that must pair away from a computer (legacy
+// pairing, weaker). Kept in its own file so that adding it did not change the
+// settings format boards already have saved. Boards that saved no key used to
+// pair with a public fixed key; they now pair with a random one.
+void loadBlePin(char out[7]);       // the saved key, or "" (random per pairing)
+bool saveBlePin(const char* pin);   // 6 digits, or "" to go back to random
+bool blePinValid(const char* pin);  // exactly 6 digits
 bool saveName(const Settings& s);
 // Device settings from the app (protocol 1.11), stored apart from Settings so
 // the format boards already saved stays as it is.

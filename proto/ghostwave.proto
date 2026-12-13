@@ -209,7 +209,7 @@ message Settings {
   optional bool channel_key_on = 6;   // event: a channel key is set. Request: false = remove it (`psk off`)
   optional bool require_encryption = 7;   // `requireenc`
   optional bool responder = 8;        // SOS responder (`responder`)
-  optional string ble_pin = 9;        // 6 digits (`ble pin`); takes effect for new pairings
+  optional string ble_pin = 9;        // 6 digits: a fixed key (`ble pin`). 1.19: empty = a new random key for each pairing, shown on the node (the default). Takes effect for new pairings
   optional uint32 screen_off_s = 10;  // screen sleeps this long after the last event; 0 = never
   optional bool leds = 11;            // status LEDs on
   optional bool button_sos = 12;      // holding the button starts an SOS

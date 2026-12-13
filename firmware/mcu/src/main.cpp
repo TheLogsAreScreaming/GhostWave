@@ -483,7 +483,7 @@ void printHelp() {
       "settings (saved): name [text] | name clear | setpos <lat> <lon> | setpos clear | psk <64 hex> | psk gen | psk off\n"
       "          tx on|off | power <dBm> | freq <MHz> | region us915|eu868 | responder on|off | requireenc on|off | reboot | poweroff\n"
 #if GW_HAS_BLE
-      "app link: ble | ble on|off (saved) | ble clear (forget paired phones) | ble pin [6 digits]\n"
+      "app link: ble | ble on|off (saved) | ble clear (forget paired phones) | ble pin [6 digits|random]\n"
 #if GW_HAS_OLED
       "screen: display (wake it; it sleeps 10 minutes after the last event)\n"
 #endif
@@ -594,8 +594,8 @@ gw::client::ErrorCode applySettings(const gw::client::SettingsMsg& s, std::strin
     err = "channel_key: set and removed at once";
     return E::BadArgument;
   }
-  if (s.hasBlePin && !gw::mcu::blePinValid(s.blePin.c_str())) {
-    err = "ble_pin: exactly 6 digits";
+  if (s.hasBlePin && !s.blePin.empty() && !gw::mcu::blePinValid(s.blePin.c_str())) {
+    err = "ble_pin: exactly 6 digits, or empty for a random key each pairing";
     return E::BadArgument;
   }
   const std::string name(s.name.begin(), s.name.end());
@@ -913,9 +913,13 @@ void handleCommand(std::string line) {
       if (pin.empty()) {
         char now[7];
         gw::mcu::loadBlePin(now);
-        Serial.printf("pairing key %s%s\n", now, std::strcmp(now, gw::mcu::kDefaultBlePin) ? "" : " (the default)");
+        if (now[0]) Serial.printf("pairing key %s (fixed; `ble pin random` for a new key each pairing)\n", now);
+        else Serial.println("pairing key: a new random one each pairing, shown on the screen and here (the default)");
+      } else if (pin == "random") {
+        Serial.println(gw::mcu::saveBlePin("") ? "saved: a new random key each pairing, takes effect on reboot"
+                                               : "save failed");
       } else if (!gw::mcu::blePinValid(pin.c_str())) {
-        Serial.println("the pairing key must be exactly 6 digits");
+        Serial.println("the pairing key must be exactly 6 digits, or `random`");
       } else {
         Serial.println(gw::mcu::saveBlePin(pin.c_str()) ? "saved, takes effect on reboot; phones already paired keep working"
                                                         : "save failed");
@@ -924,7 +928,7 @@ void handleCommand(std::string line) {
       g_ble.clearBonds();
       Serial.println("forgot every paired phone; remove \"GhostWave\" from the phone's Bluetooth list too");
     } else {
-      Serial.println("usage: ble | ble on | ble off | ble clear | ble pin <6 digits>");
+      Serial.println("usage: ble | ble on | ble off | ble clear | ble pin [<6 digits>|random]");
     }
 #endif
   } else if (cmd == "name") {
@@ -1144,7 +1148,7 @@ void startBle() {
       g_ble.clearBonds();
       Serial.println("BLE: first boot, cleared pairings from earlier firmware; forget this node on old phones");
     }
-    Serial.printf("BLE \"%s\" %s\n", name, g_set.bleOn ? "advertising; pair with the key from `ble pin`" : "off (ble on)");
+    Serial.printf("BLE \"%s\" %s\n", name, g_set.bleOn ? "advertising; pair with the key shown on the screen or printed here (`ble pin`)" : "off (ble on)");
   } else {
     Serial.println("BLE failed to start");
   }

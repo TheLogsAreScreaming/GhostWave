@@ -157,12 +157,13 @@ class BleTransport implements Transport {
   final BleRadio radio;
 
   static const String _authHelp =
-      'Bluetooth pairing failed. The passkey is 654321 unless it was changed on the node. Try again. '
+      'Bluetooth pairing failed. Type the passkey the node shows: a new one each time, on its screen, or on '
+      'its USB serial console if it has no screen (or the fixed key set on the node). Try again. '
       'If the node\'s pairings were cleared, first forget it in Android\'s Bluetooth settings.';
 
   static const String _staleHelp =
       'This phone is using an old Bluetooth pairing for this node, from earlier firmware. In Android\'s '
-      'Bluetooth settings, forget the node, then connect again and pair with 654321.';
+      'Bluetooth settings, forget the node, then connect again and type the passkey the node shows.';
 
   @override
   String get label => node.name;
