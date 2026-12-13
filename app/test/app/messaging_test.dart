@@ -21,6 +21,9 @@ import '../support/history_keys.dart';
 import '../link/fake_node.dart';
 import 'mesh_controller_test.dart' show answeringNode, bob, settle;
 
+/// Message IDs the fake node hands out: unique, like a real node's.
+int _fakeMsgIds = 0;
+
 Uint8List key(int seed) => Uint8List.fromList(List<int>.generate(32, (i) => (seed + i * 7) & 0xFF));
 
 /// A protocol 1.1 node: channels and SetName, on top of [answeringNode].
@@ -82,11 +85,7 @@ class ChannelNode {
             c.send(
               pb.FromRadio(
                 reqId: id,
-                sendQueued: pb.SendQueued(
-                  dest: 0xFFFFFFFF,
-                  msgId: 0x7000 + s.clientMsgId % 1000,
-                  clientMsgId: s.clientMsgId,
-                ),
+                sendQueued: pb.SendQueued(dest: 0xFFFFFFFF, msgId: 0x7000 + ++_fakeMsgIds, clientMsgId: s.clientMsgId),
               ),
             );
           }

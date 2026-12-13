@@ -16,6 +16,9 @@ import '../support/history_keys.dart';
 
 import '../link/fake_node.dart';
 
+/// Message IDs the fake node hands out: unique, like a real node's.
+int _fakeMsgIds = 0;
+
 const int bob = 0x0B0B0B0B;
 
 /// A fake node that answers the requests the controller makes on connect.
@@ -63,7 +66,7 @@ FakeNode answeringNode({bool sosActive = false, List<pb.Contact> contacts = cons
               reqId: id,
               sendQueued: pb.SendQueued(
                 dest: r.sendText.dest,
-                msgId: 0x1000 + r.sendText.clientMsgId % 1000,
+                msgId: 0x1000 + ++_fakeMsgIds,
                 clientMsgId: r.sendText.clientMsgId,
               ),
             ),
