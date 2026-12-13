@@ -7,6 +7,7 @@ import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../data/mac_keychain.dart';
 import '../data/sarneg.dart';
 
 /// Where the code words are saved.
@@ -44,7 +45,7 @@ class SecureSarnegStore implements SarnegStore {
   /// Creates the store.
   const SecureSarnegStore();
 
-  static const _storage = FlutterSecureStorage();
+  static const _storage = FlutterSecureStorage(mOptions: kLoginKeychain);
   static const _key = 'sarneg_keys';
 
   @override

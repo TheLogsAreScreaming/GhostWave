@@ -14,6 +14,8 @@ import 'dart:typed_data';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import 'mac_keychain.dart';
+
 /// Length of the history key, bytes.
 const int kHistoryKeyBytes = 32;
 
@@ -68,6 +70,7 @@ class SecureHistoryKeys implements HistoryKeys {
       accountName: 'ghostwave_history',
       accessibility: KeychainAccessibility.first_unlock_this_device,
     ),
+    mOptions: kHistoryLoginKeychain,
   );
   static const _name = 'history_key_v1';
 

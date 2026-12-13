@@ -12,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../gen/ghostwave.pb.dart' as pb;
 import 'ble_radio.dart';
 import '../link/ble.dart';
+import '../data/mac_keychain.dart';
 import '../link/contact_card.dart';
 import '../link/node_link.dart';
 import '../link/session.dart';
@@ -61,7 +62,7 @@ class SecurePinStore implements PinStore {
   /// Creates the store.
   const SecurePinStore();
 
-  static const _storage = FlutterSecureStorage();
+  static const _storage = FlutterSecureStorage(mOptions: kLoginKeychain);
   static const _prefix = 'pin_';
   static String _key(String address) => '$_prefix$address';
 
