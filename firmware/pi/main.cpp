@@ -10,7 +10,8 @@
 //                          [--require-ack-mac]  (refuse receipts without a MAC, as
 //                          older nodes send them: DESIGN §9.1.2)
 //        ./ghostwaved --radio udp [--mcast 239.77.0.1:47700] [--vif ADDR] [--vtx-dbm 24]
-//                     [--vgain 2] [--vfade 5] [--vlog] ...   (virtual radio, no hardware)
+//                     [--vgain 2] [--vfade 5] [--vlog] [--vseed N] ...   (virtual radio, no hardware;
+//                     --vseed fixes its fading and capture draws, testing only)
 //        [--beacon-min-s N] [--beacon-max-s N]   testing only: never beacon more
 //                     often than every N s (default 60) / a stationary node
 //                     beacons at least every N s (default 900). vmesh_lan.sh
@@ -678,6 +679,7 @@ int main(int argc, char** argv) {
     else if (a == "--vgain") o.udp.rxGainDb = static_cast<float>(std::atof(next()));
     else if (a == "--vfade") o.udp.fadeSigmaDb = std::atof(next());
     else if (a == "--vlog") o.udp.log = true;
+    else if (a == "--vseed") o.udp.chanSeed = std::strtoull(next(), nullptr, 0);
     else if (a == "--lat") { o.lat = std::atof(next()); o.fixedPos = true; }
     else if (a == "--lon") { o.lon = std::atof(next()); o.fixedPos = true; }
     else if (a == "--key") o.keyFile = next();

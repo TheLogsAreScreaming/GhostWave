@@ -27,14 +27,14 @@ GhostWave is an experimental, independent off-grid mesh protocol—not a Meshtas
 | RAK4631 (nRF52840) | PlatformIO UF2 build with a BLE client link; physical radio operation not verified ([flashing and bench test](docs/hardware/RAK4631_FLASHING.md)) |
 | T1000-E (nRF52840, LR1110) | PlatformIO UF2 build with BLE, GPS, SOS button and buzzer; physical radio operation not verified ([flashing and bench test](docs/hardware/T1000E_FLASHING.md)) |
 | Phone app (`app/`, Flutter) | Builds in CI (Android APK, iOS without signing); connects over TCP, Bluetooth or USB serial; not tested on a phone |
-| Store-and-forward encrypted DM and SOS | Simulated, but intermittent SOS delivery failures are under investigation |
+| Store-and-forward encrypted DM and SOS | Simulated. Two causes of the intermittent vmesh SOS failure are fixed and one remains open ([SOS_RELIABILITY.md](docs/verification/SOS_RELIABILITY.md)) |
 | Hardware release | **Not ready**; hardware verification and release-readiness checks remain required |
 
 ### Screenshots and demo output
 
 GhostWave is currently primarily a **command-line / serial-console** project, not a finished graphical app. There are no verified UI screenshots checked into this repository. We won't substitute mockups or claim simulator images are hardware screenshots.
 
-To see the working demonstration, run `firmware/pi/tools/vmesh.sh`. It prints the simulated four-node route, encrypted DM receipt, SOS forwarding, and per-node diagnostics. For debugging, run `VMESH_KEEP=1 VMESH_VLOG=1 firmware/pi/tools/vmesh.sh` and inspect the retained logs. The demo can fail intermittently when SOS does not reach every recipient; a passing run is not hardware qualification.
+To see the working demonstration, run `firmware/pi/tools/vmesh.sh`. It prints the simulated four-node route, encrypted DM receipt, SOS forwarding, and per-node diagnostics. For debugging, run `VMESH_KEEP=1 VMESH_VLOG=1 firmware/pi/tools/vmesh.sh` and inspect the retained logs (`VMESH_SEED=N` fixes the random draws). The demo can still fail now and then when two SOS offers in a row are lost to hidden terminals ([SOS_RELIABILITY.md](docs/verification/SOS_RELIABILITY.md)); a passing run is not hardware qualification.
 
 **Screenshot contributions:** once a real console or UI session is captured, place the image in `docs/screenshots/` and add a labeled link here with the platform, build, and whether the capture is simulation or hardware. Do not include private keys, location data, or other secrets.
 
@@ -151,7 +151,7 @@ A (0 km) --- B (1.5 km)  . . . gap . . .  C (9 km) --- D (10.5 km)
 
 The script passes when D prints the decrypted DM and C and D both hold the SOS. A sniffer
 (python3) on the group also records every datagram, and the run fails if the DM text ever went over
-the air in clear. The SOS text is sent in clear by design. Runtime varies; delivery checks may take several minutes, and intermittent SOS delivery failures remain under investigation. A gets no `DELIVERED`, because D's receipt waits on the far side until someone walks back.
+the air in clear. The SOS text is sent in clear by design. Runtime varies; delivery checks may take several minutes, and a run can still fail now and then on two lost SOS offers (docs/verification/SOS_RELIABILITY.md). A gets no `DELIVERED`, because D's receipt waits on the far side until someone walks back.
 Env vars: `VMESH_VLOG=1` logs every frame, `VMESH_KEEP=1` keeps the logs, and `VMESH_IF` and
 `VMESH_PORT` choose the network.
 

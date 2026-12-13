@@ -50,9 +50,13 @@ class VirtualChannel {
 
   // A frame another node started sending at `nowMs`. `txDbm` is the sender's
   // EIRP (power plus antenna gain). Returns the received power in dBm, or a
-  // value below interfFloorDbm when the frame is ignored.
+  // value below interfFloorDbm when the frame is ignored. `txId` (0: unknown)
+  // names the transmitter: one radio sends one frame at a time, so a frame
+  // that seems to start before that radio's previous one ended only shows
+  // datagram delivery lag; the previous one is taken to have ended, never to
+  // collide with it.
   float onAir(const uint8_t* frame, size_t len, const Position& txPos, float txDbm,
-              const Position& myPos, uint64_t nowMs);
+              const Position& myPos, uint64_t nowMs, uint32_t txId = 0);
   // We start sending a frame of `len` bytes: anything on the air is lost.
   void onTransmit(size_t len, uint64_t nowMs);
   // True while any frame above sensitivity, or our own transmission, is on the air.
@@ -73,6 +77,7 @@ class VirtualChannel {
     bool used = false;
     bool lost = false;
     bool decodable = false;
+    uint32_t txId = 0;
     uint64_t start = 0, end = 0;
     float powerDbm = 0;
     uint8_t len = 0;

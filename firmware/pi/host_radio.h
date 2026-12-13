@@ -35,7 +35,8 @@ struct UdpOptions {
   float txDbm = 24.0f;          // EIRP stamped on our frames (22 dBm + 2 dBi, as ghostsim)
   float rxGainDb = 2.0f;
   double fadeSigmaDb = 5.0;
-  bool log = false;             // print a line per frame heard
+  bool log = false;             // print a line per frame sent, heard and decoded
+  uint64_t chanSeed = 0;        // fading/collision random seed; 0 = from the clock (testing: --vseed)
 };
 
 // nullptr (after printing why) if the radio cannot be brought up.

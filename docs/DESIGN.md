@@ -392,6 +392,14 @@ benefit**.
   get there. A neighbor that carries an SOS but is one seq behind isn't re-offered: relays
   re-flood superseding seqs only every 15 min by design, and in simulation re-offering to those
   neighbors tripled beacons and SOS frames.
+- **Offers wait for beacon answers.** Neighbors answer a carrier's beacon with their own,
+  0.2–2 s after hearing it, and the carrier offers as soon as one answer shows a filter that
+  lacks the SOS. Another neighbor out of the carrier's hearing may still be about to answer,
+  and its beacon then collides with the offer at the node it was for. So an offer waits until
+  the answers to the carrier's last beacon are done: its airtime, 2 s of answer jitter (a seek's
+  window for a seek beacon) and one more beacon airtime. That is at most about 3 s at the Trail
+  preset. It was one of the two causes of the intermittent vmesh failure
+  ([SOS_RELIABILITY.md](verification/SOS_RELIABILITY.md)).
 - **Probes.** A stationary neighbor beacons only every 15 min. So each offer to a neighbor
   carrying no SOS, or offer held back by those gaps, schedules a **probe**: a beacon with
   `next_hop` = that neighbor, sent when a re-offer becomes allowed plus up to 25 % jitter. The

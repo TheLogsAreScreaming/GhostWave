@@ -348,6 +348,7 @@ struct Medium {
   uint32_t txCount = 0;
   std::vector<uint8_t> txTypes;
   std::vector<std::vector<uint8_t>> frames;
+  std::vector<uint64_t> frameAt;   // when each of `frames` went out
   // returns true to lose a frame for every receiver (a collision at all of them)
   std::function<bool(int from, const uint8_t* buf, size_t len)> drop;
   // rewrites a frame in flight (after drop): emulates an older node's frames
@@ -386,6 +387,7 @@ struct Medium {
     ++txCount;
     txTypes.push_back(buf[0] & 0x1F);
     frames.emplace_back(buf, buf + len);
+    frameAt.push_back(now);
     if (drop && drop(from, buf, len)) return;
     std::vector<uint8_t> f(buf, buf + len);
     if (mangle) mangle(from, f);
@@ -1504,6 +1506,53 @@ static void testSosLostOffer() {
   // c, d, b: one 15-min beacon each; a may add its recovery retries, since it
   // still holds its SOS and its only neighbor (b) goes stale in this window
   CHECK(m.count(PType::Beacon) - beaconsBefore <= 7);
+}
+
+// The vmesh failure (docs/verification/SOS_RELIABILITY.md): b, carrying an
+// SOS, beacons; c and d both answer within 0.2-2 s. b's offer to c used to go
+// out as soon as c's answer arrived, while d (which cannot hear b) was still
+// to answer: d's beacon then collided with the offer at c. The offer now
+// waits until the answers to b's beacon are done.
+static void testSosOfferAfterBeaconAnswers() {
+  std::printf("router: an SOS offer waits until neighbors have answered the carrier's beacon\n");
+  int checked = 0;
+  for (uint64_t seed = 1; seed <= 12; ++seed) {
+    Medium m;
+    m.tweak = [seed](Config& c) { c.rngSeed = seed * 1000 + c.nodeId; };
+    auto& a = m.add(600, 0);
+    auto& b = m.add(601, 2);
+    auto& c = m.add(602, 9);
+    m.add(603, 10.5);   // d: 1.5 km past c, out of b's hearing once b is at 8 km
+    m.run(5000);
+    CHECK(a.router->startSos("broken leg", 40, 3, m.now));
+    m.run(10000);
+    CHECK(b.router->hasSos(600));
+    m.frames.clear(), m.frameAt.clear();
+    m.move(b, 8);
+    const uint64_t met = m.now;
+    while (!c.router->hasSos(600) && m.now - met < 5 * 60 * 1000) m.run(500);
+    CHECK(c.router->hasSos(600));
+    // the first offer from b to c, and the last beacon b sent before it
+    uint64_t offerAt = 0, beaconAt = 0;
+    for (size_t i = 0; i < m.frames.size() && !offerAt; ++i) {
+      Packet p;
+      if (!decode(m.frames[i].data(), m.frames[i].size(), p) || p.prevHop != shortId(601)) continue;
+      if (p.type == PType::Beacon) beaconAt = m.frameAt[i];
+      if (p.type == PType::Sos && p.nextHop == shortId(602)) offerAt = m.frameAt[i];
+    }
+    if (!offerAt || !beaconAt) continue;   // met by c's beacon first: nothing to wait for
+    ++checked;
+    CHECK(offerAt >= beaconAt + 2000);   // the answer window is over
+    // no answer to b's beacon from c or d starts after the offer
+    for (size_t i = 0; i < m.frames.size(); ++i) {
+      Packet p;
+      if (m.frameAt[i] < offerAt || m.frameAt[i] > beaconAt + 4000) continue;
+      if (decode(m.frames[i].data(), m.frames[i].size(), p) && p.type == PType::Beacon)
+        CHECK(p.src != 602 && p.src != 603);
+    }
+  }
+  std::printf("  offers checked after a carrier beacon: %d of 12 runs\n", checked);
+  CHECK(checked >= 4);
 }
 
 static void testSosKnownNeighbor() {
@@ -3191,6 +3240,7 @@ int main() {
   testSignedSosAck();
   testSosPartitionedChain();
   testSosLostOffer();
+  testSosOfferAfterBeaconAnswers();
   testSosKnownNeighbor();
   testSosEarlyResend();
   testSosBusyChannel();

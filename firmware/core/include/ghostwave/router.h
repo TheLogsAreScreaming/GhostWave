@@ -598,6 +598,9 @@ class Router {
   uint64_t ownTelAt_ = 0;
   uint64_t nextBeaconCheck_ = 0;
   uint64_t lastBeaconT_ = 0;
+  // Until then neighbors may still be answering our last beacon with theirs
+  // (0.2-2 s after hearing it; longer for a seek). SOS offers wait for it.
+  uint64_t beaconAnswersEnd_ = 0;
   bool beaconed_ = false;
   Position lastBeaconPos_;
   bool velAnchorSet_ = false;

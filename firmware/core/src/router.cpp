@@ -43,6 +43,7 @@ constexpr uint8_t kSeekTokens = 3;              // burst across episodes...
 constexpr uint64_t kSeekRefillMs = 15 * 60 * 1000;   // ...refilled one per this
 constexpr double kSeekStillM = 20;              // moved more between checks: still walking
 constexpr uint32_t kSeekAnswerMaxMs = 8000;     // cap on the answer jitter window
+constexpr uint32_t kBeaconAnswerMaxMs = 2000;   // a neighbor answers our beacon within 0.2 s to this
 constexpr uint64_t kIdentAskGapMs = 10 * 60 * 1000;   // ask one neighbor at most this often
 constexpr uint64_t kIdentReplyGapMs = 15 * 1000;      // our IDENTs are at least this far apart
 constexpr uint64_t kIdentRepeatMs = 16 * 1000;        // an announcement goes out twice, this far apart
@@ -968,7 +969,7 @@ void Router::onBeacon(const Packet& p, uint64_t now) {
     for (int i = 0; i < 8; ++i) theirs |= static_cast<uint64_t>(bloom[i]) << (8 * i);
   bool ahead = bloom && sos_.empty() && theirs != answered;
   if ((carrier && (isNew || ahead)) || (p.nextHop && p.nextHop == me16())) {
-    beaconSoonAt_ = now + rng_.range(200, 2000);
+    beaconSoonAt_ = now + rng_.range(200, kBeaconAnswerMaxMs);
     answered = theirs;
   }
   seekHeard_ = true;
@@ -1511,6 +1512,12 @@ void Router::sendBeacon(uint64_t now, uint16_t to, bool seek) {
   }
   enqueue(b, true, now);
   lastBeaconT_ = now;
+  {   // our beacon's airtime, the answer jitter, then the last answer's airtime
+    const uint32_t unit = airtimeMs(cfg_.phy, kMaxBeaconBytes);
+    const uint64_t window =
+        seek ? std::min<uint64_t>(kSeekAnswerMaxMs, 2ull * unit * (neighborCount(now) + 2)) + 200 : kBeaconAnswerMaxMs;
+    beaconAnswersEnd_ = now + 2ull * unit + window + kJitterMs;
+  }
   lastBeaconPos_ = pos_;
   beaconed_ = true;
 }
@@ -1900,6 +1907,11 @@ bool Router::offerSos(uint32_t nbId, const uint8_t* bloom, bool known, bool prob
     // jittered: when several holders meet the same newcomer, one offer suffices
     e.offer = enqueue(g, false, now);
     e.offer->readyAt = now + rng_.range(0, 2 * airtimeMs(cfg_.phy, encodedSize(g)) + kJitterMs);
+    // An offer usually follows a neighbor's answer to our beacon, and other
+    // neighbors may still be answering it, some out of our hearing (hidden
+    // terminals): an offer sent then collides with their answers at the very
+    // node it is for. Wait until the answers are done (DESIGN §8).
+    if (beaconed_ && beaconAnswersEnd_ > e.offer->readyAt) e.offer->readyAt = beaconAnswersEnd_ + rng_.range(0, kJitterMs);
     ++stats_.sosTx;
   }
   return lacks;

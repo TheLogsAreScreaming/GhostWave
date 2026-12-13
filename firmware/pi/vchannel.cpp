@@ -28,7 +28,7 @@ void VirtualChannel::expire(uint64_t nowMs) {
 }
 
 float VirtualChannel::onAir(const uint8_t* frame, size_t len, const Position& txPos, float txDbm,
-                            const Position& myPos, uint64_t nowMs) {
+                            const Position& myPos, uint64_t nowMs, uint32_t txId) {
   ++stats_.heard;
   const float ignored = model_.interfFloorDbm - 1;
   if (!txPos.valid || !myPos.valid) {
@@ -43,6 +43,9 @@ float VirtualChannel::onAir(const uint8_t* frame, size_t len, const Position& tx
     ++stats_.outOfRange;
     return p;
   }
+  if (txId)   // the sender's previous frame has ended, whatever our clock says
+    for (Rec& r : recs_)
+      if (r.used && r.txId == txId && r.end > nowMs) r.end = nowMs;
   expire(nowMs);
   Rec* slot = nullptr;
   for (Rec& r : recs_)
@@ -57,6 +60,7 @@ float VirtualChannel::onAir(const uint8_t* frame, size_t len, const Position& tx
   Rec& n = *slot;
   n = Rec{};
   n.used = true;
+  n.txId = txId;
   n.start = nowMs;
   n.end = nowMs + airtimeMs(phy_, len);
   n.powerDbm = p;
