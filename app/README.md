@@ -31,6 +31,7 @@ any other mesh app.
 | **Sensor telemetry:** `Telemetry` frames from the node are cached on the phone across reconnects and shown on the status screen; battery % is derived from voltage when the node does not report it directly | done |
 | **Recent nodes:** one-tap reconnect on the Connect screen; "Connected to N1 (9d66916b)" bar above the tabs | done |
 | **Share phone location:** opt-in switch on the Me tab sends the phone's GPS to the node (`SetOwnPosition`) on 50 m of movement, at most every 30 s, while the app is open, and optionally in the background (a second switch, off by default) | done |
+| **Battery saver, phone GPS rest:** with Settings → Battery saver on, positions go on 250 m / 5 min instead of 50 m / 30 s, and once the phone has not moved 25 m for 3 minutes its GPS stream stops; a single fix every 5 minutes watches for a move of 50 m or more, which restarts it, as do opening the app and raising an SOS. Fixes only, no motion sensors or new dependencies | built, not tried on a phone |
 | **Notifications:** new DMs and SOS alerts while the app is in the background and still connected | done |
 | **Background connection (Android, optional):** foreground service keeps the link up with the screen off | built, not tried on a phone |
 | **PIN:** a node on a network asks for its PIN once; the app keeps it in the phone's secure storage, proves it without sending it, and encrypts the link with it | done |

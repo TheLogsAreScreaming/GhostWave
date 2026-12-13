@@ -144,6 +144,70 @@ class PositionThrottle {
   }
 }
 
+/// GPS rest while battery saver is on (G7): a phone that is not moving does
+/// not need its GPS on. Pure, so tests drive it with any clock.
+///
+/// The phone counts as still once no fix has moved it [stillRadiusM] or more
+/// from where it settled for [restAfter]. While saving, the GPS stream asks
+/// for fixes only every 250 m, so a quiet stream already means it is not
+/// going far. Resting, the stream is stopped and one fix is taken every
+/// [pollEvery]; moving [wakeDistanceM] from the resting place wakes it.
+class GpsRest {
+  /// Creates the policy.
+  GpsRest({
+    this.restAfter = const Duration(minutes: 3),
+    this.pollEvery = const Duration(minutes: 5),
+    this.stillRadiusM = 25,
+    this.wakeDistanceM = 50,
+  });
+
+  /// Still for this long: rest.
+  final Duration restAfter;
+
+  /// While resting, one fix this often.
+  final Duration pollEvery;
+
+  /// Movement under this is GPS jitter, metres.
+  final double stillRadiusM;
+
+  /// Movement from the resting place that wakes the GPS, metres.
+  final double wakeDistanceM;
+
+  LatLon? _anchor;
+  DateTime? _since;
+
+  /// Where the phone settled, if anywhere yet.
+  LatLon? get anchor => _anchor;
+
+  /// Notes fix [p] at [now] from the live stream.
+  void fix(LatLon p, DateTime now) {
+    final a = _anchor;
+    if (a == null || a.distanceTo(p) >= stillRadiusM) {
+      _anchor = p;
+      _since = now;
+    }
+  }
+
+  /// When the phone will count as still if nothing moves it, or null before
+  /// the first fix.
+  DateTime? restAt() {
+    final s = _since;
+    return s?.add(restAfter);
+  }
+
+  /// Whether a poll fix [p] taken while resting means the phone moved.
+  bool moved(LatLon p) {
+    final a = _anchor;
+    return a == null || a.distanceTo(p) >= wakeDistanceM;
+  }
+
+  /// Starts over (the stream restarted, the saver was switched).
+  void reset() {
+    _anchor = null;
+    _since = null;
+  }
+}
+
 /// Location sharing state for the UI.
 class LocationShareState {
   /// Creates a state.
@@ -155,7 +219,12 @@ class LocationShareState {
     this.lastSent,
     this.lastSentAt,
     this.error,
+    this.resting = false,
   });
+
+  /// Battery saver has turned the GPS off because the phone is still; one fix
+  /// is taken every few minutes to notice movement.
+  final bool resting;
 
   /// The user's choice (saved).
   final bool enabled;
@@ -190,6 +259,7 @@ class LocationShareState {
     DateTime? lastSentAt,
     String? error,
     bool clearError = false,
+    bool? resting,
   }) => LocationShareState(
     enabled: enabled ?? this.enabled,
     background: background ?? this.background,
@@ -198,6 +268,7 @@ class LocationShareState {
     lastSent: lastSent ?? this.lastSent,
     lastSentAt: lastSentAt ?? this.lastSentAt,
     error: clearError ? null : error ?? this.error,
+    resting: resting ?? this.resting,
   );
 }
 
@@ -219,6 +290,19 @@ class LocationShareController extends Notifier<LocationShareState> {
 
   PositionThrottle _throttle = PositionThrottle();
 
+  /// See [GpsRest]; tests shorten it.
+  static GpsRest Function() restPolicy = GpsRest.new;
+
+  /// How long one poll waits for a fix while resting.
+  static Duration restFixTimeout = const Duration(seconds: 30);
+
+  GpsRest _rest = restPolicy();
+  Timer? _restTimer;
+  bool _resting = false;
+  bool _polling = false;
+
+  bool get _sosOn => ref.read(meshProvider).ownSos.active;
+
   bool get _saving => ref.read(batterySaverProvider);
 
   PositionThrottle _throttleFor({required bool saving}) => saving
@@ -233,7 +317,15 @@ class LocationShareController extends Notifier<LocationShareState> {
   @override
   LocationShareState build() {
     ref.onDispose(_stop);
-    ref.listen(appForegroundProvider, (_, _) => _reconcile());
+    ref.listen(appForegroundProvider, (_, fg) {
+      if (fg) _wake(); // opening the app is a user action: fresh fixes
+      unawaited(_reconcile());
+    });
+    // an SOS needs live positions
+    ref.listen(meshProvider.select((m) => m.ownSos.active), (_, on) {
+      if (on) _wake();
+      unawaited(_reconcile());
+    });
     _throttle = _throttleFor(saving: _saving);
     // the saver changes how often fixes are asked for and sent: start over with its rate
     ref.listen(batterySaverProvider, (_, saving) {
@@ -313,10 +405,10 @@ class LocationShareController extends Notifier<LocationShareState> {
     ref.read(backgroundLinkProvider).locationWanted = state.enabled && state.background;
     if (!_wanted) {
       _stop();
-      if (state.active) state = state.copyWith(active: false);
+      if (state.active || state.resting) state = state.copyWith(active: false, resting: false);
       return;
     }
-    if (_sub != null || _starting) return;
+    if (_sub != null || _starting || _resting) return;
     _starting = true;
     try {
       final source = ref.read(positionSourceProvider);
@@ -334,7 +426,7 @@ class LocationShareController extends Notifier<LocationShareState> {
             },
             onDone: _restartSoon,
           );
-      state = state.copyWith(active: true, clearError: true);
+      state = state.copyWith(active: true, clearError: true, resting: false);
     } on Object catch (e) {
       if (ref.mounted) state = state.copyWith(error: 'GPS: $e');
     } finally {
@@ -353,8 +445,73 @@ class LocationShareController extends Notifier<LocationShareState> {
     _retry = Timer(restartDelay, () => unawaited(_reconcile()));
   }
 
+  /// Battery saver only: arms the rest timer from the latest movement.
+  void _noteForRest(LatLon p) {
+    if (!_saving) return;
+    final now = ref.read(clockProvider)();
+    _rest.fix(p, now);
+    final at = _rest.restAt();
+    if (at == null) return;
+    _restTimer?.cancel();
+    final wait = at.difference(now);
+    _restTimer = Timer(wait.isNegative ? Duration.zero : wait, _maybeRest);
+  }
+
+  void _maybeRest() {
+    _restTimer = null;
+    if (!ref.mounted || !_saving || _sosOn || _sub == null || _resting) return;
+    final at = _rest.restAt();
+    final now = ref.read(clockProvider)();
+    if (at == null) return;
+    if (now.isBefore(at)) {
+      _restTimer = Timer(at.difference(now), _maybeRest);
+      return;
+    }
+    // still: the GPS goes off, and a single fix now and then watches for movement
+    unawaited(_sub?.cancel());
+    _sub = null;
+    _pending?.cancel();
+    _pending = null;
+    _resting = true;
+    state = state.copyWith(resting: true);
+    _restTimer = Timer(_rest.pollEvery, () => unawaited(_poll()));
+  }
+
+  Future<void> _poll() async {
+    _restTimer = null;
+    if (!ref.mounted || !_resting || _polling) return;
+    _polling = true;
+    LatLon? p;
+    try {
+      p = await ref.read(positionSourceProvider).watch(distanceFilterM: 0).first.timeout(restFixTimeout);
+    } on Object {
+      p = null; // no fix this time (indoors, timeout): look again later
+    } finally {
+      _polling = false;
+    }
+    if (!ref.mounted || !_resting) return;
+    if (p != null && _rest.moved(p)) {
+      _wake();
+      _offer(p);
+      await _reconcile();
+      return;
+    }
+    _restTimer = Timer(_rest.pollEvery, () => unawaited(_poll()));
+  }
+
+  /// Leaves rest: the next reconcile starts the live stream again.
+  void _wake() {
+    _restTimer?.cancel();
+    _restTimer = null;
+    if (!_resting) return;
+    _resting = false;
+    _rest = restPolicy();
+    if (ref.mounted) state = state.copyWith(resting: false);
+  }
+
   void _offer(LatLon p) {
     _latest = p;
+    _noteForRest(p);
     switch (_throttle.offer(p, ref.read(clockProvider)())) {
       case SendNow():
         _pending?.cancel();
@@ -387,6 +544,10 @@ class LocationShareController extends Notifier<LocationShareState> {
   }
 
   void _stop() {
+    _restTimer?.cancel();
+    _restTimer = null;
+    _resting = false;
+    _rest = restPolicy();
     _retry?.cancel();
     _retry = null;
     _pending?.cancel();

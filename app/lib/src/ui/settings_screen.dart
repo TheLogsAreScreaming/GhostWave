@@ -165,7 +165,8 @@ class SettingsScreen extends ConsumerWidget {
                 subtitle: const Text(
                   'For long days out. This phone sends its position to your radio less often (every 5 minutes '
                   'and 250 m instead of 30 seconds and 50 m). Your radio turns its screen off after 30 seconds '
-                  'and its lights off. Messages and SOS work as usual.',
+                  'and its lights off. While you stay put for 3 minutes the phone\'s GPS rests and checks every '
+                  '5 minutes instead; moving, opening the app or an SOS wakes it. Messages and SOS work as usual.',
                 ),
                 value: ref.watch(batterySaverProvider),
                 onChanged: (on) async {

@@ -211,6 +211,11 @@ class _LocationShareCard extends ConsumerWidget {
       ),
       LocationShareState(access: LocationAccess.denied) => ('Location permission was not given.', true),
       LocationShareState(:final error?) => (error, true),
+      LocationShareState(resting: true) => (
+        'Battery saver: you have not moved for a while, so GPS is resting. It checks every few minutes and '
+            'wakes when you move, open the app or raise an SOS.',
+        false,
+      ),
       LocationShareState(:final lastSent?, :final lastSentAt?) => (
         'Sent ${timeAgo(lastSentAt)}: $lastSent. Updates when you move, at most every 30 s.',
         false,

@@ -231,4 +231,86 @@ void main() {
     await make(saved: {BatterySaverController.key: true});
     expect(c.read(batterySaverProvider), isTrue);
   });
+
+  group('GPS rest while still (battery saver)', () {
+    LatLon north(LatLon p, double m) => LatLon(p.lat + m / 111195.0, p.lon);
+    const home = LatLon(46.8721, -113.994);
+
+    test('the policy: still after the rest time, jitter does not count, a real move wakes', () {
+      final r = GpsRest();
+      final t = DateTime.utc(2026, 12, 3, 12);
+      expect(r.restAt(), isNull);
+      r.fix(home, t);
+      expect(r.restAt(), t.add(const Duration(minutes: 3)));
+      r.fix(north(home, 10), t.add(const Duration(minutes: 2))); // GPS jitter
+      expect(r.restAt(), t.add(const Duration(minutes: 3)), reason: 'jitter does not restart the clock');
+      r.fix(north(home, 40), t.add(const Duration(minutes: 2)));
+      expect(r.restAt(), t.add(const Duration(minutes: 5)), reason: 'a real move does');
+      expect(r.moved(north(home, 60)), isFalse, reason: '20 m from where it settled');
+      expect(r.moved(north(home, 100)), isTrue);
+    });
+
+    test('still phone: the GPS stream stops, single fixes poll, and moving restarts it', () async {
+      final saved = LocationShareController.restPolicy;
+      addTearDown(() => LocationShareController.restPolicy = saved);
+      LocationShareController.restPolicy = () =>
+          GpsRest(restAfter: const Duration(minutes: 3), pollEvery: const Duration(milliseconds: 150));
+      final (node, _) = radio();
+      List<pb.SetOwnPosition> sent() => [
+        for (final r in node.requests)
+          if (r.hasSetOwnPosition()) r.setOwnPosition,
+      ];
+      c.read(nodeLinkProvider).connect(node);
+      await settle();
+      await saver().set(on: true);
+      await c.read(locationShareProvider.notifier).setEnabled(enabled: true);
+      await settle();
+      expect(source.filters.last, LocationShareController.saverDistanceFilterM);
+      source.fixes.add(home);
+      await settle();
+      expect(sent(), hasLength(1));
+      expect(c.read(locationShareProvider).resting, isFalse);
+
+      // three minutes without moving (the clock is the app's; the timer is real)
+      now = now.add(const Duration(minutes: 4));
+      // a jitter fix re-arms the rest timer against the app clock, which says it is due
+      source.fixes.add(north(home, 5));
+      await settle();
+      expect(c.read(locationShareProvider).resting, isTrue, reason: 'no movement for 3 min: GPS rests');
+      expect(c.read(locationShareProvider).active, isTrue, reason: 'still sharing, just resting');
+      final streams = source.filters.length;
+
+      // a poll finds it where it was: keeps resting
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(source.filters.length, streams + 1);
+      expect(source.filters.last, 0, reason: 'a single fix, not a stream');
+      source.fixes.add(north(home, 10));
+      await settle();
+      expect(c.read(locationShareProvider).resting, isTrue);
+
+      // the next poll finds it 400 m away: awake, sent, live stream again
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      now = now.add(const Duration(minutes: 10));
+      source.fixes.add(north(home, 400));
+      await settle();
+      expect(c.read(locationShareProvider).resting, isFalse);
+      expect(source.filters.last, LocationShareController.saverDistanceFilterM);
+      expect(sent(), hasLength(2));
+    });
+
+    test('without battery saver the GPS never rests', () async {
+      final (node, _) = radio();
+      c.read(nodeLinkProvider).connect(node);
+      await settle();
+      await c.read(locationShareProvider.notifier).setEnabled(enabled: true);
+      await settle();
+      source.fixes.add(home);
+      await settle();
+      now = now.add(const Duration(hours: 1));
+      source.fixes.add(north(home, 5));
+      await settle();
+      expect(c.read(locationShareProvider).resting, isFalse);
+      expect(source.filters, [LocationShareController.distanceFilterM]);
+    });
+  });
 }

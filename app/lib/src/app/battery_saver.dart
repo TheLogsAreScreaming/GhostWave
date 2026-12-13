@@ -1,7 +1,7 @@
 /// Battery saver: one switch that makes the phone and the radio use less power.
 ///
-/// Phone: its position is sent to the radio less often (see
-/// `LocationShareController`). Radio: the screen turns off sooner and the
+/// Phone: its position is sent to the radio less often, and its GPS rests
+/// while it is still (see `LocationShareController` and `GpsRest`). Radio: the screen turns off sooner and the
 /// status lights go off, and both go back to what they were when the saver is
 /// switched off. Messages, SOS and how far the radio reaches are not changed.
 library;
