@@ -22,7 +22,7 @@ any other mesh app.
 | **Messaging:** unread badges for DMs and channels, tap or long-press to retry a failed message, long-press to copy or delete a message, delete a conversation or clear a channel | done |
 | **Key change:** a contact whose node announced a different key is marked unverified with a prominent warning until you accept the new key (pinned on the node) or keep the old one | done |
 | **Settings** (Me tab, gear): rename the node (`SetName`), reset the app's data, version, licenses (including the bundled fonts) | done |
-| **Chat:** per-contact DM threads, queued → sent → delivered (`SendQueued` / `Delivered`), live UTF-8 byte counter, longer messages split into up to 8 labelled parts over the node's 73-byte limit (each part shows its own state and retries on its own), saved on the phone, offline outbox sent on reconnect, failed messages retry on tap | done |
+| **Chat:** per-contact DM threads, queued → sent → delivered (`SendQueued` / `Delivered`), live UTF-8 byte counter, longer messages split into up to 8 labelled parts over the node's 73-byte limit and joined back into one bubble on receive, with gaps marked (each part shows its own state and retries on its own); channel messages too, over 86 bytes, saved on the phone, offline outbox sent on reconnect, failed messages retry on tap | done |
 | **Map:** own node, contacts, nearby nodes and SOS alerts on OpenStreetMap tiles (online); nearby pins cluster into a badge at low zoom | done |
 | **Replies & reactions** (DMs and channels): swipe a bubble or long-press → Reply; the reply shows a quote of the original, and tapping the quote scrolls to it. Long-press → 👍 ❤️ 😂 😮 ✅ ❗, one per person per message, changeable; counts show under the bubble. Both ride in ordinary message text (`↩Ab3_ text` for a reply, `+👍↩Ab3_` for a reaction, `-↩Ab3_` to take it back; `Ab3_` = 24 bits of SHA-256 over the original's sender ID and mesh message ID), so older apps show them as readable text. Reactions never notify or count as unread. Android message notifications have Reply (typed in the notification, sent without opening the app, through the background connection when it is on) and Mark read; a reply typed while the app is not running is sent the next time that node connects | built, not tried on a phone |
 | **Trip & check-ins** (SOS tab): up to 6 trip contacts; one tap sends I'm OK / At camp / Delayed / Heading back with your position as an encrypted DM (`[Check-in] …`, readable on older apps); delivery per person with send-again; team view with each contact's last check-in, distance and direction, last heard; reminders to check in and overdue warnings as phone notifications while a trip is on | built, not tried on a phone |
@@ -239,8 +239,14 @@ happens. Not tried on a phone yet.
   and "Keep sharing in the background" on the Me tab, which is off by default. It uses a foreground service, so it needs
   only the "while using the app" permission, and the notification says "sharing your location". Android only allows this
   when it's turned on with the app open. **It hasn't been tried on a real phone.**
-- **Long messages arrive as separate labelled messages.** "(1/3) …" is plain text in each part, so older apps read them too. The
-  receiving app doesn't join them, and parts can arrive out of order or not at all.
+- **Long messages go in parts.** A direct message over the node's 73-byte limit, or a channel message over 86 bytes,
+  is split into up to 8 parts labelled "(1/3#a7) …": part 1 of 3 of message `a7`, a random tag shared by its parts.
+  The label is plain text, so older apps show each part as it is. This app joins the parts back into one bubble, in
+  order, telling senders apart (in a channel by sender), and marks a gap as "[part 2 of 3 not received yet]". Each part
+  is delivered (and in a DM retried and receipted) on its own, so parts can arrive out of order or not at all; 10 minutes
+  after the newest part with a gap still open it reads "[part 2 of 3 missing]", and what arrived stays shown. A late part
+  still joins within the hour. Replies in a channel must fit one message. Untagged "(1/3) " parts from older apps are
+  not joined.
 - **Contacts come from the node.** A node in radio range becomes a contact on its own once your node
   hears its identity (IDENT; trust on first use, marked with a radio icon). Until then it shows under
   "Heard nearby, waiting for their key". Beacons carry no key, so a heard node can't get a sealed DM yet.

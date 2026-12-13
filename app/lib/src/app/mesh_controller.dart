@@ -1442,6 +1442,15 @@ class MeshController extends Notifier<MeshState> {
     if (session != null) await _deliverChannel(session, msg);
   }
 
+  /// Sends [text] to [channel], in labelled parts (`message_split.dart`) if
+  /// it is too long for one radio message. Each part floods on its own, with
+  /// no receipts, so a part can be lost; the channel view joins what arrives.
+  Future<void> sendChannelMessage(String channel, String text, int maxBytes) async {
+    for (final part in splitMessage(text, maxBytes)) {
+      await sendChannelText(channel, part);
+    }
+  }
+
   /// Sends a failed channel message again.
   Future<void> retryChannel(ChannelMessage m) async {
     _updateChannel(m, (cur) => cur.copyWith(state: MsgState.pending, clearError: true));

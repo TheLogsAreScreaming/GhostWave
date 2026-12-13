@@ -213,7 +213,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with ThreadJumper, Widg
     });
     _restoreDraft(mesh);
     final contact = mesh.contacts[widget.peer];
-    final allMessages = groupThread(mesh.messages[widget.peer] ?? const <ChatMessage>[]);
+    final allMessages = groupThread(
+      mesh.messages[widget.peer] ?? const <ChatMessage>[],
+      now: ref.read(clockProvider)(),
+    );
     final own = mesh.nodeId ?? 0;
     final view = ThreadView(
       [
