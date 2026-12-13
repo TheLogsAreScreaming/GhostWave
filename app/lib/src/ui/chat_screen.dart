@@ -425,6 +425,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with ThreadJumper, Widg
                             state: m.state,
                             held: m.held,
                             awaitingKey: m.awaitingKey,
+                            proof: m.proof,
                             replayed: m.replayed,
                             error: m.error,
                             rssiDbm: m.rssiDbm,

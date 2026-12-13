@@ -78,16 +78,31 @@ struct TraceResult {
   std::vector<TraceHop> forward, back;
 };
 
+// Receipt proof levels (DESIGN §9.1.2), as AppPort and the client protocol report them.
+constexpr uint8_t kProofNone = 0, kProofPartial = 1, kProofFull = 2;
+// A short note for console logs, " (...)" or "" for an unknown level.
+inline const char* proofNote(uint8_t proof, bool sosAck) {
+  if (proof == kProofFull) return sosAck ? " (signed by its known key)" : " (proven: DM key)";
+  if (proof == kProofPartial) return sosAck ? " (signed by a key new to us)" : " (proven: channel key only)";
+  return sosAck ? " (unsigned: older node)" : " (unproven: older node)";
+}
+
 class AppPort {
  public:
   virtual ~AppPort() = default;
   virtual void onMessage(uint32_t src, uint32_t msgId, const std::vector<uint8_t>& payload) = 0;
-  // End-to-end receipt for a message we sent.
-  virtual void onDelivered(uint32_t dst, uint32_t msgId) { (void)dst, (void)msgId; }
+  // End-to-end receipt for a message we sent, and how it was proven (DESIGN
+  // §9.1.2): kProofNone (an older node's receipt, no MAC), kProofPartial (MAC
+  // under the channel key, which every channel member holds) or kProofFull
+  // (MAC under the DM key). Called again, once, if a better proof follows.
+  virtual void onDelivered(uint32_t dst, uint32_t msgId, uint8_t proof) { (void)dst, (void)msgId, (void)proof; }
   // A new SOS, or a newer seq of one we already hold.
   virtual void onSos(const SosInfo& sos) { (void)sos; }
-  // A responder acknowledged our SOS.
-  virtual void onSosAck(uint32_t responder, uint16_t seq) { (void)responder, (void)seq; }
+  // A responder acknowledged our SOS. proof (DESIGN §9.1.2): kProofNone (an
+  // older node's unsigned ack), kProofPartial (signed by the key it carries,
+  // new to us: proves only that the sender holds the key for that ID) or
+  // kProofFull (signed by the key we already hold for it).
+  virtual void onSosAck(uint32_t responder, uint16_t seq, uint8_t proof) { (void)responder, (void)seq, (void)proof; }
   // The source of an SOS ended it. `verified`: its signature matched the key we
   // hold for it, and the alert was removed. Unverified (no key yet): the alert
   // stays, and the host should show it as "sender says resolved".
@@ -173,6 +188,10 @@ struct Config {
   bool allowPlaintextDm = false;
   bool requireBeaconMac = false;    // with a channel key: drop beacons without a valid MAC
   bool responder = false;           // auto-reply SOS_ACK to every new SOS seq
+  // Drop receipts (ACK, LINK_ACK from the destination) for our sealed messages
+  // that carry no MAC, as older nodes send them. Off: they count as delivered
+  // with kProofNone, except from a peer that has already sent a valid MAC.
+  bool requireAckMac = false;
   uint64_t sosTtlMs = 24ull * 3600 * 1000;
   uint32_t sosRepeatMs = 5 * 60 * 1000;
   uint32_t sosMinGapMs = 60 * 1000;  // originate at most 1 SOS per this
@@ -205,7 +224,9 @@ struct RouterStats {
   uint32_t beaconMacBad = 0;   // beacons with a wrong MAC, or none when one is required
   uint32_t dtnOffersSkipped = 0;   // spray copies not handed over: the neighbor's filter has them
   uint32_t relayLimited = 0;   // channel frames not relayed: their sender was over its per-minute share
-  uint32_t msgIdSaveFail = 0;  // sends refused: the msg_id high-water mark could not be saved
+  uint32_t msgIdSaveFail = 0;
+  uint32_t ackForged = 0;      // receipts for our messages dropped: bad MAC, or none where one is required
+  uint32_t sosAckForged = 0;   // SOS acks dropped: a signature that does not check  // sends refused: the msg_id high-water mark could not be saved
   uint64_t airMs = 0;
 };
 
@@ -412,6 +433,7 @@ class Router {
     int32_t custodyUp = -1;     // short id we took custody from
     uint64_t lackT = 0;
     bool acked = false;
+    uint8_t proof = 0;          // our own messages: best receipt proof reported
     bool delivered = false;
     uint64_t ackSentT = 0;
     uint8_t storeAttempts = 0;
@@ -461,7 +483,7 @@ class Router {
   void scheduleForward(const Packet& f, float rssi, uint64_t now);
   void overheard(const Key& k, const Packet& f, uint64_t now);
   void implicitAck(const Key& k);
-  void sendLinkAck(const Key& k, uint16_t to, uint64_t now);
+  void sendLinkAck(const Key& k, uint16_t to, uint64_t now, const uint8_t* macKey = nullptr);
   void storeMsg(const Packet& f, bool spray, int copies, uint64_t now);
   void unicast(const Packet& f, uint16_t nh, int copies, uint64_t now);
   void onBeacon(const Packet& p, uint64_t now);
@@ -480,7 +502,9 @@ class Router {
   void armSeek(uint64_t now, bool boot);
   void seekTick(uint64_t now);
   bool holding() const { return !store_.empty() || !sos_.empty(); }
-  bool openData(const Packet& p, std::vector<uint8_t>& plain);
+  bool openData(const Packet& p, std::vector<uint8_t>& plain, const uint8_t** key = nullptr);
+  int receiptProof(uint32_t acker, uint32_t msgId, const uint8_t* mac);
+  void reportDelivered(const Key& k, uint32_t dst, uint8_t proof);
   void sendSosNow(uint64_t now);
   void onSos(const Packet& p, uint64_t now);
   void onSosAck(const Packet& p, uint64_t now);
@@ -587,6 +611,7 @@ class Router {
     std::array<uint8_t, 32> dm;     // derived DM key
     std::array<uint8_t, 32> edPub{};   // from a signed IDENT, if hasEdPub
     bool hasEdPub = false;
+    bool ackMac = false;            // sent a valid receipt MAC: revision 2, no MAC-less receipts from it
     std::string name;
     bool pinned;                    // from addPeerKey: never evicted
     uint64_t learnedMs;

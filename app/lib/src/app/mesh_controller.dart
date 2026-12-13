@@ -513,10 +513,11 @@ class MeshController extends Notifier<MeshState> {
     }
   }
 
-  /// Whether receipt [d] marks outgoing message [m] delivered now.
+  /// Whether receipt [d] marks outgoing message [m] delivered now, or proves
+  /// an earlier receipt better (protocol 1.18).
   static bool _receiptFor(pb.Delivered d, ChatMessage m) =>
       m.outgoing &&
-      m.state != MsgState.delivered &&
+      (m.state != MsgState.delivered || d.proof > m.proof) &&
       ((d.clientMsgId != 0 && m.clientMsgId == d.clientMsgId) || (d.msgId != 0 && m.msgId == d.msgId));
 
   /// Notes that contact [id] was just heard from (the "seen" time in its chat).
@@ -613,6 +614,7 @@ class MeshController extends Notifier<MeshState> {
                 state: MsgState.delivered,
                 msgId: d.msgId == 0 ? null : d.msgId,
                 rssiDbm: d.hasRssiDbm() ? d.rssiDbm : null,
+                proof: d.proof,
               ),
             );
           }()
@@ -672,15 +674,17 @@ class MeshController extends Notifier<MeshState> {
 
   void _onSosAck(pb.SosAckReceived a) {
     final own = state.ownSos;
-    if (own.acks.any((x) => x.responder == a.responder && x.seq == a.seq)) return;
+    final same = own.acks.where((x) => x.responder == a.responder && x.seq == a.seq).firstOrNull;
+    if (same != null && same.proof >= a.proof) return; // a repeat, no better proven
     state = state.copyWith(
       ownSos: OwnSos(
         active: own.active,
         text: own.text,
         startedAt: own.startedAt,
         acks: [
-          ...own.acks,
-          SosAck(responder: a.responder, seq: a.seq, at: _now()),
+          for (final x in own.acks)
+            if (!identical(x, same)) x,
+          SosAck(responder: a.responder, seq: a.seq, at: same?.at ?? _now(), proof: a.proof),
         ],
       ),
     );

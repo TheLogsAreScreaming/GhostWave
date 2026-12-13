@@ -33,6 +33,7 @@ requests with `UNKNOWN_REQUEST`. An older app ignores the new fields and events.
 | 8 | `SetTx` (27): turn the node's transmitter on or off from the app, saved, as `tx on`/`tx off`. Nodes without a transmit switch (ghostwaved) answer `UNKNOWN_REQUEST`. |
 | 7 | signal strength: `rssi_dbm` on `TextMessage`, `Delivered`, `Neighbor` and `ChannelMessage`; `Status.last_rssi_dbm` and `last_heard_s` |
 | 1 | group channels (`SendChannelText`, `AddChannel`, `RemoveChannel`, `ListChannels`, `ChannelMessage`, `Channel`, `ChannelsEnd`, `NodeInfo.max_channel_text_bytes`, error `CHANNEL_LIMIT`) and `SetName` |
+| 18 | `Delivered.proof` (5) and `SosAckReceived.proof` (3): how a receipt was proven (DESIGN §9.1.2). `Delivered`: 0 = no proof (an older node's receipt), 1 = MAC under the channel key (any channel member could forge it), 2 = MAC under the DM key. A message can get a second `Delivered` with a higher proof; keep the best. `SosAckReceived`: 0 = unsigned (an older responder), 1 = signed by a key the node did not hold (shows which key acked, not that the responder is genuine), 2 = signed by the key the node already holds for that responder. Absent (0) on older nodes. |
 | 17 | `TextMessage.relays` (6): how many relays a direct message passed through before this node heard it; 0 when it came straight from the sender. Exact: every node starts data frames at the fixed hop limit (15) and each relay counts down by one. Absent on older nodes. Not on `ChannelMessage`, whose flood radius is the sender's setting. |
 
 ## 1. Transports
@@ -196,9 +197,9 @@ Notes on the requests:
 |---|---|---|---|
 | 10 | `NodeInfo` | `protocol_version`, `node_id`, `name`, `ed25519_pub`, `x25519_pub`, `legacy`, `firmware`, `max_text_bytes` | reply to `Hello` |
 | 11 | `TextMessage` | `src`, `msg_id`, `text`, `rssi_dbm` (1.7), `relays` (1.17) | a DM for us arrived |
-| 12 | `Delivered` | `dest`, `msg_id`, `client_msg_id`, `rssi_dbm` (1.7) | end-to-end receipt for our DM |
+| 12 | `Delivered` | `dest`, `msg_id`, `client_msg_id`, `rssi_dbm` (1.7), `proof` (1.18) | end-to-end receipt for our DM |
 | 13 | `SosAlert` | `src`, `seq`, `pos`, `accuracy_m`, `battery_pct`, `text` | a new SOS, or a newer seq of one already held |
-| 14 | `SosAckReceived` | `responder`, `seq` | someone acknowledged our SOS |
+| 14 | `SosAckReceived` | `responder`, `seq`, `proof` (1.18) | someone acknowledged our SOS |
 | 15 | `Neighbor` | `node_id`, `pos`, `is_new`, `rssi_dbm` (1.7) | a neighbor's beacon (live only, not queued) |
 | 16 | `Status` | counters, `store_size`, `neighbors`, `sos_held`, `sos_active`, `uptime_s`, `clients`, `queued`, `battery_pct`, `tx_off`, `last_rssi_dbm` + `last_heard_s` (1.7) | reply to `GetStatus` |
 | 17 | `OwnPosition` | `pos` | reply to `GetPosition` |

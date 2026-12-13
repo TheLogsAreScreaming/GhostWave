@@ -62,6 +62,7 @@ class MessageBubble extends StatelessWidget {
     this.receipts = true,
     this.held = false,
     this.awaitingKey = false,
+    this.proof = 0,
     this.rssiDbm,
     this.relays,
     this.progress,
@@ -129,6 +130,9 @@ class MessageBubble extends StatelessWidget {
 
   /// Not sent yet: waiting for the node to learn the other node's key.
   final bool awaitingKey;
+
+  /// Delivered: how the receipt was proven (see `ChatMessage.proof`).
+  final int proof;
 
   /// Signal of the last hop: the message (incoming) or its receipt (outgoing).
   final int? rssiDbm;
@@ -270,7 +274,7 @@ class MessageBubble extends StatelessWidget {
       MsgState.pending => (Icons.schedule, 'saved on phone'),
       MsgState.sent when held => (Icons.hourglass_top, 'waiting to hear them'),
       MsgState.sent => (Icons.done, receipts ? 'accepted by radio' : 'sent to the mesh'),
-      MsgState.delivered => (Icons.done_all, 'delivered'),
+      MsgState.delivered => (Icons.done_all, deliveredLabel(proof)),
       MsgState.failed => (Icons.error_outline, 'failed'),
     };
     final meta = Theme.of(context).textTheme.labelSmall;

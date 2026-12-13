@@ -36,7 +36,8 @@ constexpr uint8_t kProtocolVersion = 1;
 // 15: CancelSend / SendCancelled (take back a DM that still waits in the store).
 // 16: PowerOff (the node powers itself off, as the `poweroff` console command).
 // 17: TextMessage.relays (how many relays a direct message passed through).
-constexpr uint32_t kProtocolMinor = 17;
+// 18: Delivered.proof and SosAckReceived.proof (how a receipt was proven).
+constexpr uint32_t kProtocolMinor = 18;
 constexpr size_t kFrameHeader = 4;
 // Whole frame, header included. 180 fits one BLE write at ATT MTU 185 (the
 // smallest a current iPhone negotiates), so a frame is never split there.
@@ -264,6 +265,8 @@ struct FromRadio {
   // Delivered: dest, msgId, clientMsgId.  SendQueued: dest, msgId, clientMsgId
   uint32_t src = 0, dest = 0, msgId = 0, clientMsgId = 0;
   bool held = false;   // SendQueued (1.14): stored until the destination is heard
+  // Delivered / SosAck (1.18): how the receipt was proven, gw::kProof* (DESIGN §9.1.2)
+  uint32_t proof = 0;
   // SendCancelled (1.15): msgId, copiesOut (copies already passed to other
   // nodes may still arrive)
   bool copiesOut = false;

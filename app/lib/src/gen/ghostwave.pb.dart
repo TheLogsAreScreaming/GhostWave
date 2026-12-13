@@ -3429,12 +3429,14 @@ class Delivered extends $pb.GeneratedMessage {
     $core.int? msgId,
     $core.int? clientMsgId,
     $core.int? rssiDbm,
+    $core.int? proof,
   }) {
     final result = Delivered._();
     if (dest != null) result.dest = dest;
     if (msgId != null) result.msgId = msgId;
     if (clientMsgId != null) result.clientMsgId = clientMsgId;
     if (rssiDbm != null) result.rssiDbm = rssiDbm;
+    if (proof != null) result.proof = proof;
     return result;
   }
 
@@ -3457,6 +3459,7 @@ class Delivered extends $pb.GeneratedMessage {
     ..aI(3, _omitFieldNames ? '' : 'clientMsgId',
         fieldType: $pb.PbFieldType.OU3)
     ..aI(4, _omitFieldNames ? '' : 'rssiDbm', fieldType: $pb.PbFieldType.OS3)
+    ..aI(5, _omitFieldNames ? '' : 'proof', fieldType: $pb.PbFieldType.OU3)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -3514,6 +3517,19 @@ class Delivered extends $pb.GeneratedMessage {
   $core.bool hasRssiDbm() => $_has(3);
   @$pb.TagNumber(4)
   void clearRssiDbm() => $_clearField(4);
+
+  /// 1.18: how the receipt was proven (DESIGN §9.1.2). 0 = no proof (an older
+  /// node's receipt, or an older node reporting); 1 = MAC under the channel key,
+  /// which every channel member holds; 2 = MAC under the DM key. A message can
+  /// get a second Delivered with a higher proof.
+  @$pb.TagNumber(5)
+  $core.int get proof => $_getIZ(4);
+  @$pb.TagNumber(5)
+  set proof($core.int value) => $_setUnsignedInt32(4, value);
+  @$pb.TagNumber(5)
+  $core.bool hasProof() => $_has(4);
+  @$pb.TagNumber(5)
+  void clearProof() => $_clearField(5);
 }
 
 /// 1.15: reply to CancelSend.
@@ -4215,10 +4231,12 @@ class SosAckReceived extends $pb.GeneratedMessage {
   factory SosAckReceived({
     $core.int? responder,
     $core.int? seq,
+    $core.int? proof,
   }) {
     final result = SosAckReceived._();
     if (responder != null) result.responder = responder;
     if (seq != null) result.seq = seq;
+    if (proof != null) result.proof = proof;
     return result;
   }
 
@@ -4238,6 +4256,7 @@ class SosAckReceived extends $pb.GeneratedMessage {
       createEmptyInstance: SosAckReceived.$_createMessage)
     ..aI(1, _omitFieldNames ? '' : 'responder', fieldType: $pb.PbFieldType.OF3)
     ..aI(2, _omitFieldNames ? '' : 'seq', fieldType: $pb.PbFieldType.OU3)
+    ..aI(3, _omitFieldNames ? '' : 'proof', fieldType: $pb.PbFieldType.OU3)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -4279,6 +4298,19 @@ class SosAckReceived extends $pb.GeneratedMessage {
   $core.bool hasSeq() => $_has(1);
   @$pb.TagNumber(2)
   void clearSeq() => $_clearField(2);
+
+  /// 1.18: 0 = unsigned (an older responder, or an older node reporting);
+  /// 1 = signed by the key the ack carries, which we did not hold: it proves
+  /// the sender holds the key for that ID, not who it is; 2 = signed by the key
+  /// we already hold for that node (DESIGN §9.1.2).
+  @$pb.TagNumber(3)
+  $core.int get proof => $_getIZ(2);
+  @$pb.TagNumber(3)
+  set proof($core.int value) => $_setUnsignedInt32(2, value);
+  @$pb.TagNumber(3)
+  $core.bool hasProof() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearProof() => $_clearField(3);
 }
 
 /// A neighbor's beacon. is_new: first heard, or not heard for a while.

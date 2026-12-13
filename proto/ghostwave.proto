@@ -308,7 +308,7 @@ message NodeInfo {
   bool legacy = 6;               // X25519-only node: no ed25519_pub, no IDENT
   string firmware = 7;
   uint32 max_text_bytes = 8;     // SendText.text limit with a DM key
-  uint32 protocol_minor = 9;     // 0 = original 1.0 node; 1 = channels, SetName; 3 = encrypted PIN link; 4 = RequestKey; 11 = Settings
+  uint32 protocol_minor = 9;     // 0 = original 1.0 node; 1 = channels, SetName; 3 = encrypted PIN link; 4 = RequestKey; 11 = Settings; 18 = receipt proof
   uint32 max_channel_text_bytes = 10;   // SendChannelText.text limit (1.1)
 }
 
@@ -326,6 +326,11 @@ message Delivered {
   fixed32 msg_id = 2;
   uint32 client_msg_id = 3;      // 0 if the message was not sent by a client
   optional sint32 rssi_dbm = 4;  // 1.7: signal of the frame carrying the receipt (last hop)
+  // 1.18: how the receipt was proven (DESIGN §9.1.2). 0 = no proof (an older
+  // node's receipt, or an older node reporting); 1 = MAC under the channel key,
+  // which every channel member holds; 2 = MAC under the DM key. A message can
+  // get a second Delivered with a higher proof.
+  uint32 proof = 5;
 }
 
 // 1.15: reply to CancelSend.
@@ -403,6 +408,11 @@ message NodeTelemetry {
 message SosAckReceived {
   fixed32 responder = 1;
   uint32 seq = 2;
+  // 1.18: 0 = unsigned (an older responder, or an older node reporting);
+  // 1 = signed by the key the ack carries, which we did not hold: it proves
+  // the sender holds the key for that ID, not who it is; 2 = signed by the key
+  // we already hold for that node (DESIGN §9.1.2).
+  uint32 proof = 3;
 }
 
 // A neighbor's beacon. is_new: first heard, or not heard for a while.

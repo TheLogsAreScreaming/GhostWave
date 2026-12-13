@@ -246,12 +246,12 @@ class SerialApp : public gw::AppPort {
     }
     GW_LINK(onMessage(src, msgId, p));
   }
-  void onDelivered(uint32_t dst, uint32_t msgId) override {
-    Serial.printf("DELIVERED to %08x id %08x\n", dst, msgId);
+  void onDelivered(uint32_t dst, uint32_t msgId, uint8_t proof) override {
+    Serial.printf("DELIVERED to %08x id %08x%s\n", dst, msgId, gw::proofNote(proof, false));
     if (uint32_t n = g_rt.onDelivered(msgId))
       Serial.printf("RANGE ping %u delivered, %u of %u so far, last signal heard %.0f dBm\n", static_cast<unsigned>(n),
                     static_cast<unsigned>(g_rt.delivered()), static_cast<unsigned>(g_rt.sent()), g_lastRssi);
-    GW_LINK(onDelivered(dst, msgId));
+    GW_LINK(onDelivered(dst, msgId, proof));
   }
   void onLinkPing(uint32_t node, bool answered, int forwardDbm, int reverseDbm) override {
     if (answered) Serial.printf("ping %08lx: it heard us at %d dBm, we heard it at %d dBm\n", static_cast<unsigned long>(node), forwardDbm, reverseDbm);
@@ -284,10 +284,10 @@ class SerialApp : public gw::AppPort {
     Serial.printf("  (ack with: sosack %08x)\n", s.src);
     GW_LINK(onSos(s));
   }
-  void onSosAck(uint32_t responder, uint16_t seq) override {
-    Serial.printf("SOSACK from %08x for seq %u\n", responder, seq);
+  void onSosAck(uint32_t responder, uint16_t seq, uint8_t proof) override {
+    Serial.printf("SOSACK from %08x for seq %u%s\n", responder, seq, gw::proofNote(proof, true));
     GW_SOUND(SosAcked);
-    GW_LINK(onSosAck(responder, seq));
+    GW_LINK(onSosAck(responder, seq, proof));
   }
   void onSosCancelled(uint32_t src, uint16_t seq, bool verified) override {
     Serial.printf("SOS CANCELLED by %08x seq %u%s\n", src, seq, verified ? " (signature checked, alert cleared)"

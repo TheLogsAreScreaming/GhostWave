@@ -370,11 +370,12 @@ void Handler::onMessage(uint32_t src, uint32_t msgId, const std::vector<uint8_t>
   event(m, true);
 }
 
-void Handler::onDelivered(uint32_t dst, uint32_t msgId) {
+void Handler::onDelivered(uint32_t dst, uint32_t msgId, uint8_t proof) {
   FromRadio m;
   m.kind = FromKind::Delivered;
   m.dest = dst;
   m.msgId = msgId;
+  m.proof = proof;
   auto it = clientIds_.find(msgId);
   if (it != clientIds_.end()) m.clientMsgId = it->second;   // kept: a receipt can arrive twice
   stampSignal(m);
@@ -393,11 +394,12 @@ void Handler::onSos(const gw::SosInfo& s) {
   event(m, true);
 }
 
-void Handler::onSosAck(uint32_t responder, uint16_t seq) {
+void Handler::onSosAck(uint32_t responder, uint16_t seq, uint8_t proof) {
   FromRadio m;
   m.kind = FromKind::SosAck;
   m.src = responder;
   m.seq = seq;
+  m.proof = proof;
   event(m, true);
 }
 

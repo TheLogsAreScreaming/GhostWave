@@ -128,9 +128,9 @@ class Handler {
 
   // Router events.
   void onMessage(uint32_t src, uint32_t msgId, const std::vector<uint8_t>& payload);
-  void onDelivered(uint32_t dst, uint32_t msgId);
+  void onDelivered(uint32_t dst, uint32_t msgId, uint8_t proof = 0);
   void onSos(const gw::SosInfo& s);
-  void onSosAck(uint32_t responder, uint16_t seq);
+  void onSosAck(uint32_t responder, uint16_t seq, uint8_t proof = 0);
   void onSosCancelled(uint32_t src, uint16_t seq, bool verified);
   void onPeerIdent(uint32_t id, const std::string& name, bool firstSeen);
   void onKeyChange(uint32_t id, const uint8_t edPub[32], const std::string& name);

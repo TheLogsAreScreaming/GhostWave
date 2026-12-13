@@ -303,10 +303,44 @@ bool Router::setPeerName(uint32_t id, const std::string& name) {
   return true;
 }
 
-bool Router::openData(const Packet& p, std::vector<uint8_t>& plain) {
+// `key`, if given, is set to the key that opened it: receipts are MACed under it.
+bool Router::openData(const Packet& p, std::vector<uint8_t>& plain, const uint8_t** key) {
   auto pr = peers_.find(p.src);
-  if (pr != peers_.end() && aeadOpen(p, pr->second.dm.data(), plain)) return true;
-  return haveChanKey_ && aeadOpen(p, chanKey_.data(), plain);
+  if (pr != peers_.end() && aeadOpen(p, pr->second.dm.data(), plain)) {
+    if (key) *key = pr->second.dm.data();
+    return true;
+  }
+  if (!haveChanKey_ || !aeadOpen(p, chanKey_.data(), plain)) return false;
+  if (key) *key = chanKey_.data();
+  return true;
+}
+
+// How a receipt from `acker` for our message `msgId` is proven (DESIGN §9.1.2),
+// or -1 to drop it. `mac`: its 8-byte receipt MAC, null when it carries none.
+int Router::receiptProof(uint32_t acker, uint32_t msgId, const uint8_t* mac) {
+  auto pr = peers_.find(acker);
+  if (mac) {
+    if (pr != peers_.end() && ackMacCheck(pr->second.dm.data(), acker, cfg_.nodeId, msgId, mac)) {
+      pr->second.ackMac = true;   // revision 2: from now on its receipts must carry one
+      return kProofFull;
+    }
+    if (haveChanKey_ && ackMacCheck(chanKey_.data(), acker, cfg_.nodeId, msgId, mac)) return kProofPartial;
+    return -1;
+  }
+  // No MAC: an older node, or a forger stripping it. Accepted only while
+  // neither the config nor this peer's history says it should have one.
+  if (cfg_.requireAckMac || (pr != peers_.end() && pr->second.ackMac)) return -1;
+  return kProofNone;
+}
+
+// Our message `k` reached `dst`: reported once, and once more if a better
+// proof follows (an older node's link ack, then a MACed end-to-end ack).
+void Router::reportDelivered(const Key& k, uint32_t dst, uint8_t proof) {
+  Seen& ds = seen_[k];
+  if (ds.acked && proof <= ds.proof) return;
+  ds.acked = true;
+  ds.proof = proof;
+  app_.onDelivered(dst, k.mid, proof);
 }
 
 // ------------------------------------------------------------------ inputs --
@@ -785,7 +819,9 @@ void Router::implicitAck(const Key& k) {
   store_.erase(k);
 }
 
-void Router::sendLinkAck(const Key& k, uint16_t to, uint64_t now) {
+// macKey: we are the frame's destination and opened it with this key; the link
+// ack then carries the receipt MAC, as it may be the sender's only receipt.
+void Router::sendLinkAck(const Key& k, uint16_t to, uint64_t now, const uint8_t* macKey) {
   Packet p;
   p.type = PType::LinkAck;
   p.mode = Mode::Unicast;
@@ -797,6 +833,11 @@ void Router::sendLinkAck(const Key& k, uint16_t to, uint64_t now) {
   p.nextHop = to;
   p.payload.push_back(k.type);
   put32(p.payload, k.src);
+  if (macKey) {
+    uint8_t mac[kAckMacSize];
+    ackMac(macKey, cfg_.nodeId, k.src, k.mid, mac);
+    p.payload.insert(p.payload.end(), mac, mac + kAckMacSize);
+  }
   enqueue(p, false, now);
 }
 
@@ -1021,14 +1062,22 @@ void Router::onLinkAck(const Packet& p, uint64_t now) {
   uni_.erase(u);
   auto se = store_.find(k);
   if (toDst) {
-    if (se != store_.end()) store_.erase(se);
-    Seen& ds = seen_[k];
-    const bool first = !ds.acked;
-    ds.acked = true;
     // Handed straight to the destination (no position to route on, or it was
-    // a neighbor): its link ack is the receipt, as the end-to-end ack that
-    // follows finds the message already acked.
-    if (first && k.type == static_cast<uint8_t>(PType::Data) && k.src == cfg_.nodeId) app_.onDelivered(dst, k.mid);
+    // a neighbor): its link ack is the receipt. For our own message it must
+    // prove itself like an end-to-end ack, or the copy stays in the store.
+    if (k.type == static_cast<uint8_t>(PType::Data) && k.src == cfg_.nodeId) {
+      const bool hasMac = p.payload.size() >= 5 + kAckMacSize;
+      int proof = receiptProof(dst, k.mid, hasMac ? p.payload.data() + 5 : nullptr);
+      if (proof < 0) {
+        ++stats_.ackForged;
+        return;
+      }
+      if (se != store_.end()) store_.erase(se);
+      reportDelivered(k, dst, static_cast<uint8_t>(proof));
+      return;
+    }
+    if (se != store_.end()) store_.erase(se);
+    seen_[k].acked = true;
   } else if (se != store_.end()) {
     se->second.copies -= given;
     if (se->second.copies < 1) store_.erase(se);
@@ -1037,14 +1086,18 @@ void Router::onLinkAck(const Packet& p, uint64_t now) {
 
 void Router::onAck(const Packet& p, uint64_t now) {
   Key dkey{static_cast<uint8_t>(PType::Data), p.dst, p.msgId};
-  Seen& ds = seen_[dkey];
-  bool first = !ds.acked;
-  ds.acked = true;
-  ds.t = now;
-  implicitAck(dkey);
   Key akey = keyOf(p);
   if (p.dst == cfg_.nodeId) {
-    if (first) app_.onDelivered(p.src, p.msgId);
+    // Our message's receipt: checked before anything changes, so a forged ack
+    // neither reports delivery nor stops our own retries (DESIGN §9.1.2).
+    int proof = receiptProof(p.src, p.msgId, p.payload.size() >= kAckMacSize ? p.payload.data() : nullptr);
+    if (proof < 0) {
+      ++stats_.ackForged;
+      return;
+    }
+    seen_[dkey].t = now;
+    implicitAck(dkey);
+    reportDelivered(dkey, p.src, static_cast<uint8_t>(proof));
     Seen& as = seen_[akey];
     as.t = now;
     if (now - as.lackT > 5000) {
@@ -1053,6 +1106,11 @@ void Router::onAck(const Packet& p, uint64_t now) {
     }
     return;
   }
+  // Relays hold no key to check the MAC: they purge their copies on any ack.
+  Seen& ds = seen_[dkey];
+  ds.acked = true;
+  ds.t = now;
+  implicitAck(dkey);
   auto s = seen_.find(akey);
   if (s != seen_.end()) {
     overheard(akey, p, now);
@@ -1071,7 +1129,8 @@ void Router::onData(const Packet& p, float rssi, uint64_t now) {
   Key k = keyOf(p);
   if (p.dst == cfg_.nodeId) {
     std::vector<uint8_t> plain;
-    if (p.encrypted ? !openData(p, plain) : cfg_.requireEncryption) {
+    const uint8_t* key = nullptr;   // the receipts' MAC key; none for plaintext
+    if (p.encrypted ? !openData(p, plain, &key) : cfg_.requireEncryption) {
       ++stats_.rxAuthFail;   // no seen_ entry: a forgery must not block the real frame
       return;
     }
@@ -1082,7 +1141,7 @@ void Router::onData(const Packet& p, float rssi, uint64_t now) {
       ++stats_.delivered;
       app_.onMessage(p.src, p.msgId, p.encrypted ? plain : p.payload);
     }
-    if (p.mode == Mode::Unicast) sendLinkAck(k, p.prevHop, now);
+    if (p.mode == Mode::Unicast) sendLinkAck(k, p.prevHop, now, key);
     if (now - s.ackSentT > 10000 || s.ackSentT == 0) {
       s.ackSentT = now;
       Packet a;
@@ -1091,6 +1150,10 @@ void Router::onData(const Packet& p, float rssi, uint64_t now) {
       a.dst = p.src;
       a.msgId = p.msgId;
       a.hopsLeft = cfg_.hopLimit;
+      if (key) {   // revision 2 receipt MAC; older nodes ignore the payload
+        a.payload.resize(kAckMacSize);
+        ackMac(key, cfg_.nodeId, p.src, p.msgId, a.payload.data());
+      }
       if (p.hasSrcPos) {
         a.hasDstPos = true;
         a.dstPos = p.srcPos;
@@ -1105,7 +1168,7 @@ void Router::onData(const Packet& p, float rssi, uint64_t now) {
       else if (direct)
         unicast(a, shortId(p.src), 1, now);   // no position on one side: the sender is a neighbor, hand it over
       else if (p.mode != Mode::Unicast)
-        sendLinkAck(k, p.prevHop, now);   // no way to route an ack: at least stop the last hop
+        sendLinkAck(k, p.prevHop, now, key);   // no way to route an ack: at least stop the last hop
     }
     return;
   }
@@ -1691,6 +1754,14 @@ bool Router::ackSos(uint32_t sosSrc, uint64_t now) {
   a.hopsLeft = cfg_.hopLimit;
   a.prevHop = me16();
   a.payload = {static_cast<uint8_t>(it->second.seq & 0xFF), static_cast<uint8_t>(it->second.seq >> 8)};
+  if (haveSigKey_ && identBody_.size() >= kKeySize) {
+    // revision 2: signed, with our key, so the source can check it without
+    // having heard our IDENT (DESIGN §9.1.2). 2 + 64 + 32 bytes: a 121-byte frame.
+    uint8_t sig[kSigSize];
+    sosAckSign(sigSeed_.data(), cfg_.nodeId, sosSrc, it->second.seq, sig);
+    a.payload.insert(a.payload.end(), sig, sig + kSigSize);
+    a.payload.insert(a.payload.end(), identBody_.begin(), identBody_.begin() + kKeySize);
+  }
   seen_[keyOf(a)].t = now;
   enqueue(a, true, now);
   sosAckRepeat_[sosSrc] = {a, it->second.seq, now + kSosAckRepeatMs + rng_.range(0, kSosAckRepeatJitterMs),
@@ -1724,11 +1795,36 @@ void Router::onSosAck(const Packet& p, uint64_t now) {
   if (p.payload.size() < 2) return;
   Key k = keyOf(p);
   if (seen_.count(k)) return;
-  seen_[k].t = now;
   if (p.dst == cfg_.nodeId) {
-    app_.onSosAck(p.src, static_cast<uint16_t>(p.payload[0] | (p.payload[1] << 8)));
+    const uint16_t seq = static_cast<uint16_t>(p.payload[0] | (p.payload[1] << 8));
+    uint8_t proof = kProofNone;   // an older node's ack: shown, marked unverified
+    if (p.payload.size() >= 2 + kSigSize + kKeySize) {
+      const uint8_t* sig = p.payload.data() + 2;
+      const uint8_t* pub = sig + kSigSize;
+      bool known = false, ok = nodeIdOf(pub) == p.src;
+      auto pr = peers_.find(p.src);
+      if (ok && pr != peers_.end()) {
+        // a node we hold a key for must sign with that key
+        if (pr->second.hasEdPub) {
+          ok = std::memcmp(pr->second.edPub.data(), pub, kKeySize) == 0;
+        } else {
+          uint8_t x[kKeySize];
+          ed25519ToX25519(pub, x);
+          ok = std::memcmp(pr->second.xPub.data(), x, kKeySize) == 0;
+        }
+        known = ok;
+      }
+      if (!ok || !sosAckCheck(pub, p.src, cfg_.nodeId, seq, sig)) {
+        ++stats_.sosAckForged;   // no seen_ entry: a forgery must not block the real ack
+        return;
+      }
+      proof = known ? kProofFull : kProofPartial;
+    }
+    seen_[k].t = now;
+    app_.onSosAck(p.src, seq, proof);
     return;
   }
+  seen_[k].t = now;
   if (p.hopsLeft == 0) return;
   Packet g = p;
   g.hopsLeft = p.hopsLeft - 1;

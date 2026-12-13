@@ -282,7 +282,8 @@ Each node has a **custody store** (firmware: 64 entries × ≤ 200 bytes = 12.8 
 
 `dst` replies with an `ACK` (40 bytes) in GEO mode toward the data's `src_pos`. Any node
 that overhears the ACK purges its copy of that message from its store and pending queues.
-ACKs are not stored in DTN.
+ACKs are not stored in DTN. From wire revision 2 the ACK carries an 8-byte receipt MAC that
+only the originator can check (§9.1.2).
 
 ### 5.6 Loops and limits
 
@@ -430,7 +431,8 @@ benefit**.
   existing 24 h TTL, and relaying other originators' SOS is unaffected.
 - SOS jumps every transmit queue and bypasses fair-share budgets.
 - Any node marked `responder` (or a gateway) replies with `SOS_ACK` (type 0x07, scoped flood,
-  payload = acked `seq`) to each new `seq`. Phones show a big "help acknowledged by X" banner.
+  payload = acked `seq`; from wire revision 2 also an Ed25519 signature and the responder's key,
+  §9.1.2) to each new `seq`. Phones show a big "help acknowledged by X" banner.
   `SOS_ACK` is flooded but not stored.
 - Rate limit: a node may originate at most 1 SOS per 60 s, so nobody can wedge the
   channel accidentally.
@@ -459,7 +461,8 @@ benefit**.
   without touching the dedup cache, so a forgery can't block the real frame.
   `requireEncryption` drops plaintext DATA.
 - Only DATA is encrypted. ACK, LINK_ACK, BEACON and SOS keep the CRC32-C MIC. IDENT is
-  signed (Ed25519) instead.
+  signed (Ed25519) instead. From wire revision 2, receipts also carry a MAC and SOS_ACK a
+  signature (§9.1.2).
 - **Beacons:** a node with a channel key sets `has_mac` and appends a 4-byte MAC: keyed
   BLAKE2b, truncated, over `src`, `msg_id`, `next_hop`, `fwd_pos` and the body before the MAC.
   It is cheap and stops casual spoofing, nothing stronger: 32 bits can be brute-forced on the
@@ -522,7 +525,79 @@ in `packet.h`):
 | Revision | Changes | Older nodes |
 |---|---|---|
 | 1 | the original v1 | — |
-| 2 | Sealed DATA `msg_id` from a saved counter (§9.1). | Parse, relay and open every revision 2 frame: nothing on the air changed. |
+| 2 | Sealed DATA `msg_id` from a saved counter (§9.1). ACK and the destination's LINK_ACK carry an 8-byte receipt MAC; SOS_ACK carries an Ed25519 signature and the responder's key (§9.1.2). | Parse, relay and open every revision 2 frame. They ignore the receipt MAC and the SOS_ACK signature, so they gain no protection from them. |
+
+The client protocol reports how each receipt was proven from minor 18 (`Delivered.proof`,
+`SosAckReceived.proof`, docs/CLIENT_PROTOCOL.md). `firmware/pi/tools/vmesh_interop.sh` runs a
+revision 1 build against a revision 2 build in all four pairings.
+
+### 9.1.2 Authenticated receipts (wire revision 2)
+
+Before revision 2, ACK, LINK_ACK and SOS_ACK carried only the CRC, so anyone in range could show
+"delivered" for a message that never arrived, stop the sender's retries, or show a false "help
+acknowledged".
+
+**Message receipts.**
+- The destination of a sealed DATA frame appends an 8-byte MAC to its end-to-end ACK. It
+  appends the same MAC to the LINK_ACK it sends when the frame was handed straight to it, since
+  that link ack can be the sender's only receipt. The LINK_ACK payload becomes
+  `type, src (4), mac (8)`.
+- The MAC is keyed with the key that opened the frame: the DM key, or the channel key when the
+  sender had no DM key and fell back to it. It is BLAKE2b-64, keyed with
+  `BLAKE2b-256(key, "ghostwave-ack-key-v2")`, over
+  `"ghostwave-ack-v2" || acker || originator || msg_id`. The subkey keeps the AEAD key
+  for the AEAD alone.
+- The originator checks a receipt for its own message **before** changing any state. A
+  receipt that fails is dropped and counted in `ackForged`: it reports nothing, and the
+  message stays in the store for its retries. The proof is reported to the app:
+  - `2` (full): MAC under the DM key.
+  - `1` (partial): MAC under the channel key, which every channel member could forge.
+  - `0` (none): no MAC, as a revision 1 node sends.
+- A message can be reported twice: first unproven (an older node's link ack), then once
+  more if a better-proven receipt follows.
+
+**Downgrade.** A forger could strip the MAC and pose as an older node. Two limits apply:
+- Once a peer has sent one valid DM-key MAC, MAC-less receipts from that peer are refused.
+  This flag is held in RAM only, so the downgrade window reopens after a restart.
+- `requireAckMac` (`ghostwaved --require-ack-mac`) refuses every MAC-less receipt. Use it
+  once every node in the mesh runs revision 2.
+
+**What it does not cover.**
+- Relays hold no key, so they still purge their DTN copies on any ACK they overhear. A forged
+  ACK can still cost a relay's copy, but it no longer fakes the receipt or stops the source's
+  own retries.
+- A LINK_ACK from a relay (not the destination) remains unauthenticated: hop-by-hop links share
+  no key.
+- 64 bits resist online guessing over LoRa. A captured receipt is valid only for its own
+  `msg_id`, which never repeats (§9.1).
+
+**SOS acknowledgements.** SOS is unencrypted on purpose, so that any stranger can help, and a
+responder may never have exchanged keys with the person in trouble. There is no shared key to
+MAC with, so the SOS_ACK is signed instead:
+- The payload is `seq (2) || Ed25519 signature (64) || responder's Ed25519 key (32)`, a
+  121-byte frame. The signature covers
+  `"ghostwave-sosack-v2" || responder || SOS source || seq`.
+- The key travels in the frame so the source can check it without having heard the
+  responder's IDENT. The key must hash to the responder's node ID. If the source already
+  holds a key for that node (pinned, or learned by IDENT), the frame's key must match it.
+- An SOS_ACK with a bad signature or a mismatched key is dropped (`sosAckForged`). An
+  unsigned one, from a revision 1 responder, is still shown, marked unverified: hiding a
+  possibly real acknowledgement is worse for someone in trouble.
+- The source reports the proof:
+  - `2`: signed by the key it already held for that node.
+  - `1`: signed by a key new to it.
+  - `0`: unsigned.
+
+The trade-off: a signature proves *which key* acknowledged, and stops anyone from
+acknowledging in the name of a known contact (a pinned SAR team, a trip partner). It cannot
+prove that an unknown responder is a genuine helper, because anyone can make a key. The app
+must present a proof `1` acknowledgement as "acknowledged by an unknown node", not as help on
+the way. The cost is airtime: about 4.8 times the old 25-byte SOS_ACK, sent up to three times
+per responder per seq. The 32-bit node-ID collision attack (§9.2) also applies to proof `1`
+acknowledgements.
+
+**Both changes need an independent cryptographic review before they are relied on.**
+
 
 ### 9.2 Known weaknesses in v1
 
@@ -539,9 +614,10 @@ in `packet.h`):
   reputation from implicit-ack success rate.
 - Location gossip leaks positions to everyone on the channel. A per-node **privacy mode**
   should publish only a coarse (1 km) position and accept spray-only delivery.
-- E2E `ACK`, `LINK_ACK` and `SOS_ACK` carry only the CRC MIC, so a forged ACK can purge a
-  message from stores and a forged SOS_ACK can show a false "help acknowledged". A truncated
-  MAC under the DM or channel key is the planned fix (as for beacons).
+- Receipts (wire revision 2, §9.1.2): the end-to-end ACK and the destination's LINK_ACK carry a
+  MAC, and SOS_ACK is signed. Relays still cannot check receipts and purge their copies on any
+  ACK, and relay LINK_ACKs stay unauthenticated. Revision 1 nodes, and forgers posing as them,
+  send no MAC unless `requireAckMac` is set.
 
 ### 9.3 Group channels (v1.1)
 

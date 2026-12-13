@@ -53,7 +53,8 @@ static bool sameFrom(const FromRadio& a, const FromRadio& b) {
          a.answered == b.answered && a.reverseDbm == b.reverseDbm && a.fwdNodes == b.fwdNodes &&
          a.fwdRssi == b.fwdRssi && a.backNodes == b.backNodes && a.backRssi == b.backRssi &&
          a.settings == b.settings &&
-         a.batteryMv == b.batteryMv && a.uptimeS == b.uptimeS && a.ageS == b.ageS && a.relays == b.relays;
+         a.batteryMv == b.batteryMv && a.uptimeS == b.uptimeS && a.ageS == b.ageS && a.relays == b.relays &&
+         a.proof == b.proof;
 }
 
 static std::vector<ToRadio> sampleTo() {
@@ -188,6 +189,10 @@ static std::vector<FromRadio> sampleFrom() {
   m = {}, m.kind = FromKind::Delivered, m.dest = 2, m.msgId = 3, m.clientMsgId = 4;
   m.rssiDbm.set(-200);
   v.push_back(m);
+  m.proof = 2;   // 1.18: proven with the DM key
+  v.push_back(m);
+  m = {}, m.kind = FromKind::SosAck, m.src = 6, m.seq = 3, m.proof = 1;   // 1.18: signed, key new to us
+  v.push_back(m);
   m = {}, m.kind = FromKind::Neighbor, m.nodeId = 9, m.rssiDbm.set(50);
   v.push_back(m);
   m = {}, m.kind = FromKind::LinkPingResult, m.nodeId = 0xCAFE0003, m.answered = true;   // 1.9
@@ -312,6 +317,13 @@ static void testGolden() {
   const uint8_t delFrame[] = {0x94, 0xC3, 0x0F, 0x00, 0x01, 0x62, 0x0C, 0x0D, 0xD4, 0xC3,
                               0xB2, 0xA1, 0x15, 0x04, 0x03, 0x02, 0x01, 0x18, 0x2A};
   CHECK(fr.size() == sizeof delFrame && std::memcmp(fr.data(), delFrame, fr.size()) == 0);
+  // 1.18: proof = 2 is field 5, varint; 0 (an older node's receipt) is not sent at all
+  d.proof = 2;
+  fr.clear();
+  CHECK(frameFrom(d, fr));
+  const uint8_t delProofFrame[] = {0x94, 0xC3, 0x11, 0x00, 0x01, 0x62, 0x0E, 0x0D, 0xD4, 0xC3, 0xB2,
+                                   0xA1, 0x15, 0x04, 0x03, 0x02, 0x01, 0x18, 0x2A, 0x28, 0x02};
+  CHECK(fr.size() == sizeof delProofFrame && std::memcmp(fr.data(), delProofFrame, fr.size()) == 0);
 
   // 1.1: SendChannelText (request field 21, a two-byte key)
   ToRadio c;

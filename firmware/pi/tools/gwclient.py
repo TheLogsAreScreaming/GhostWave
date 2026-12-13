@@ -90,10 +90,10 @@ FROM_EVENTS = {
     11: ("text", {1: ("src", "fx32"), 2: ("msg_id", "fx32"), 3: ("text", "bytes"), 4: ("src_pos", "pos"),
                   5: ("rssi_dbm", "osint"), 6: ("relays", "opt")}),
     12: ("delivered", {1: ("dest", "fx32"), 2: ("msg_id", "fx32"), 3: ("client_msg_id", "u32"),
-                       4: ("rssi_dbm", "osint")}),
+                       4: ("rssi_dbm", "osint"), 5: ("proof", "u32")}),
     13: ("sos", {1: ("src", "fx32"), 2: ("seq", "u32"), 3: ("pos", "pos"), 4: ("accuracy_m", "opt"),
                  5: ("battery_pct", "opt"), 6: ("text", "bytes")}),
-    14: ("sos_ack", {1: ("responder", "fx32"), 2: ("seq", "u32")}),
+    14: ("sos_ack", {1: ("responder", "fx32"), 2: ("seq", "u32"), 3: ("proof", "u32")}),
     15: ("neighbor", {1: ("node_id", "fx32"), 2: ("pos", "pos"), 3: ("is_new", "bool"), 4: ("rssi_dbm", "osint")}),
     16: ("status", {1: ("tx", "u32"), 2: ("rx", "u32"), 3: ("rx_bad", "u32"), 4: ("rx_auth_fail", "u32"),
                     5: ("delivered", "u32"), 6: ("forwarded", "u32"), 7: ("stored", "u32"),
@@ -581,6 +581,11 @@ def share_text(name, psk):
     return "ghostwave-ch:%s:%s" % (quote(name, safe=""), psk.hex())
 
 
+# Receipt proof (protocol 1.18, DESIGN §9.1.2), as the node's console says it.
+DELIVERY_PROOF = {0: " (unproven: older node)", 1: " (proven: channel key only)", 2: " (proven: DM key)"}
+SOS_ACK_PROOF = {0: " (unsigned: older node)", 1: " (signed by a key new to us)", 2: " (signed by its known key)"}
+
+
 def fmt(m):
     """One line per message, for humans and for grepping in scripts."""
     k = m["kind"]
@@ -588,14 +593,15 @@ def fmt(m):
     if k == "text":
         return "TEXT from %08x id %08x: %s%s" % (m["src"], m["msg_id"], m["text"].decode("utf-8", "replace"), tag)
     if k == "delivered":
-        return "DELIVERED to %08x id %08x client_msg_id %d%s" % (m["dest"], m["msg_id"], m["client_msg_id"], tag)
+        return "DELIVERED to %08x id %08x client_msg_id %d%s%s" % (
+            m["dest"], m["msg_id"], m["client_msg_id"], DELIVERY_PROOF.get(m.get("proof", 0), ""), tag)
     if k == "sos":
         where = "at %.6f %.6f" % m["pos"] if m["pos"] else "no fix"
         return "SOS from %08x seq %d %s: %s%s" % (m["src"], m["seq"], where, m["text"].decode("utf-8", "replace"), tag)
     if k == "sos_cancelled":
         return "SOS CANCELLED by %08x seq %d (%s)" % (m["src"], m["seq"], "verified" if m.get("verified") else "unverified")
     if k == "sos_ack":
-        return "SOSACK from %08x seq %d%s" % (m["responder"], m["seq"], tag)
+        return "SOSACK from %08x seq %d%s%s" % (m["responder"], m["seq"], SOS_ACK_PROOF.get(m.get("proof", 0), ""), tag)
     if k == "neighbor":
         where = "at %.6f %.6f" % m["pos"] if m["pos"] else "no fix"
         return "NEIGHBOR %08x %s%s" % (m["node_id"], where, " (new)" if m["is_new"] else "")

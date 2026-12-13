@@ -79,3 +79,19 @@ String clockDuration(Duration d) {
   final h = s ~/ 3600, m = (s % 3600) ~/ 60, r = s % 60;
   return h > 0 ? '$h:${two(m)}:${two(r)}' : '$m:${two(r)}';
 }
+
+/// The delivered pill's word for a receipt's proof (`Delivered.proof`,
+/// protocol 1.18; DESIGN §9.1.2). Older nodes always report 0.
+String deliveredLabel(int proof) => switch (proof) {
+  2 => 'delivered, verified',
+  1 => 'delivered (channel key)',
+  _ => 'delivered',
+};
+
+/// How an SOS ack was proven (`SosAckReceived.proof`, protocol 1.18). A key
+/// new to our node proves only which key answered, not that help is coming.
+String sosAckProofLabel(int proof) => switch (proof) {
+  2 => 'signed by their known key',
+  1 => 'signed, unknown node',
+  _ => 'not signed (older radio)',
+};

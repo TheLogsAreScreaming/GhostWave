@@ -1182,6 +1182,7 @@ const Delivered$json = {
       '10': 'rssiDbm',
       '17': true
     },
+    {'1': 'proof', '3': 5, '4': 1, '5': 13, '10': 'proof'},
   ],
   '8': [
     {'1': '_rssi_dbm'},
@@ -1192,7 +1193,7 @@ const Delivered$json = {
 final $typed_data.Uint8List deliveredDescriptor = $convert.base64Decode(
     'CglEZWxpdmVyZWQSEgoEZGVzdBgBIAEoB1IEZGVzdBIVCgZtc2dfaWQYAiABKAdSBW1zZ0lkEi'
     'IKDWNsaWVudF9tc2dfaWQYAyABKA1SC2NsaWVudE1zZ0lkEh4KCHJzc2lfZGJtGAQgASgRSABS'
-    'B3Jzc2lEYm2IAQFCCwoJX3Jzc2lfZGJt');
+    'B3Jzc2lEYm2IAQESFAoFcHJvb2YYBSABKA1SBXByb29mQgsKCV9yc3NpX2RibQ==');
 
 @$core.Deprecated('Use sendCancelledDescriptor instead')
 const SendCancelled$json = {
@@ -1409,13 +1410,14 @@ const SosAckReceived$json = {
   '2': [
     {'1': 'responder', '3': 1, '4': 1, '5': 7, '10': 'responder'},
     {'1': 'seq', '3': 2, '4': 1, '5': 13, '10': 'seq'},
+    {'1': 'proof', '3': 3, '4': 1, '5': 13, '10': 'proof'},
   ],
 };
 
 /// Descriptor for `SosAckReceived`. Decode as a `google.protobuf.DescriptorProto`.
 final $typed_data.Uint8List sosAckReceivedDescriptor = $convert.base64Decode(
     'Cg5Tb3NBY2tSZWNlaXZlZBIcCglyZXNwb25kZXIYASABKAdSCXJlc3BvbmRlchIQCgNzZXEYAi'
-    'ABKA1SA3NlcQ==');
+    'ABKA1SA3NlcRIUCgVwcm9vZhgDIAEoDVIFcHJvb2Y=');
 
 @$core.Deprecated('Use neighborDescriptor instead')
 const Neighbor$json = {

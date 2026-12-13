@@ -7,6 +7,8 @@
 //                          [--nmea FILE]      (NMEA from a file or FIFO, followed like tail -f)
 //                          [--key FILE] [--psk FILE] [--peers FILE] [--legacy-x25519]
 //                          [--require-enc] [--require-beacon-mac] [--responder]
+//                          [--require-ack-mac]  (refuse receipts without a MAC, as
+//                          older nodes send them: DESIGN §9.1.2)
 //        ./ghostwaved --radio udp [--mcast 239.77.0.1:47700] [--vif ADDR] [--vtx-dbm 24]
 //                     [--vgain 2] [--vfade 5] [--vlog] ...   (virtual radio, no hardware)
 //        [--beacon-min-s N] [--beacon-max-s N]   testing only: never beacon more
@@ -99,6 +101,7 @@ struct Options {
   std::string keyFile = "/var/lib/ghostwave/identity.key";
   std::string pskFile, peersFile;
   bool requireEnc = false, requireBeaconMac = false, responder = false, legacyX25519 = false;
+  bool requireAckMac = false;
   std::string clientTcp;   // empty = no client link
   std::string clientPin;   // empty = automatic: required unless on loopback
   uint32_t beaconMinS = 0, beaconMaxS = 0;   // 0 = Config defaults
@@ -369,10 +372,10 @@ class StdoutApp : public gw::AppPort {
     std::fflush(stdout);
     if (link) link->onMessage(src, msgId, p);
   }
-  void onDelivered(uint32_t dst, uint32_t msgId) override {
-    std::printf("DELIVERED to %08x id %08x\n", dst, msgId);
+  void onDelivered(uint32_t dst, uint32_t msgId, uint8_t proof) override {
+    std::printf("DELIVERED to %08x id %08x%s\n", dst, msgId, gw::proofNote(proof, false));
     std::fflush(stdout);
-    if (link) link->onDelivered(dst, msgId);
+    if (link) link->onDelivered(dst, msgId, proof);
   }
   void onLinkPing(uint32_t node, bool answered, int forwardDbm, int reverseDbm) override {
     if (link) link->onLinkPing(node, answered, forwardDbm, reverseDbm);
@@ -397,10 +400,10 @@ class StdoutApp : public gw::AppPort {
     std::fflush(stdout);
     if (link) link->onSos(s);
   }
-  void onSosAck(uint32_t responder, uint16_t seq) override {
-    std::printf("SOSACK from %08x for seq %u\n", responder, seq);
+  void onSosAck(uint32_t responder, uint16_t seq, uint8_t proof) override {
+    std::printf("SOSACK from %08x for seq %u%s\n", responder, seq, gw::proofNote(proof, true));
     std::fflush(stdout);
-    if (link) link->onSosAck(responder, seq);
+    if (link) link->onSosAck(responder, seq, proof);
   }
   void onSosCancelled(uint32_t src, uint16_t seq, bool verified) override {
     std::printf("SOS CANCELLED by %08x seq %u%s\n", src, seq, verified ? " (signature checked, alert cleared)"
@@ -665,6 +668,7 @@ int main(int argc, char** argv) {
     else if (a == "--require-enc") o.requireEnc = true;
     else if (a == "--require-beacon-mac") o.requireBeaconMac = true;
     else if (a == "--responder") o.responder = true;
+    else if (a == "--require-ack-mac") o.requireAckMac = true;
     else if (a == "--legacy-x25519") o.legacyX25519 = true;
     else if (a == "--rng-seed") o.rngSeed = std::strtoull(next(), nullptr, 0);
     else if (a == "--beacon-min-s" || a == "--beacon-max-s") {
@@ -767,6 +771,7 @@ int main(int argc, char** argv) {
   cfg.requireEncryption = o.requireEnc;
   cfg.requireBeaconMac = o.requireBeaconMac;
   cfg.responder = o.responder;
+  cfg.requireAckMac = o.requireAckMac;
   // Timing jitter and the random msg_ids of unencrypted frames. Fixed only on
   // request (--rng-seed), to replay a virtual-mesh run.
   if (o.rngSeed) {

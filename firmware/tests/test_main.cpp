@@ -303,12 +303,17 @@ struct TestApp : AppPort {
     int n = 0;
     msgRelays.push_back(router && router->rxRelays(n) ? n : INT_MIN);
   }
-  void onDelivered(uint32_t, uint32_t mid) override {
+  std::vector<uint8_t> deliveredProof, sosAckProof;
+  void onDelivered(uint32_t, uint32_t mid, uint8_t proof) override {
     delivered.push_back(mid);
+    deliveredProof.push_back(proof);
     deliveredDbm.push_back(sig());
   }
   void onSos(const SosInfo& s) override { sos.push_back(s); }
-  void onSosAck(uint32_t who, uint16_t seq) override { sosAcks.push_back({who, seq}); }
+  void onSosAck(uint32_t who, uint16_t seq, uint8_t proof) override {
+    sosAcks.push_back({who, seq});
+    sosAckProof.push_back(proof);
+  }
   struct Cancel { uint32_t src; uint16_t seq; bool verified; };
   std::vector<Cancel> cancels;
   void onSosCancelled(uint32_t src, uint16_t seq, bool verified) override { cancels.push_back({src, seq, verified}); }
@@ -344,6 +349,8 @@ struct Medium {
   std::vector<std::vector<uint8_t>> frames;
   // returns true to lose a frame for every receiver (a collision at all of them)
   std::function<bool(int from, const uint8_t* buf, size_t len)> drop;
+  // rewrites a frame in flight (after drop): emulates an older node's frames
+  std::function<void(int from, std::vector<uint8_t>& frame)> mangle;
 
   SimNode& add(uint32_t id, double kmNorth, double kmEast = 0, bool responder = false) {
     auto n = std::make_unique<SimNode>();
@@ -379,12 +386,14 @@ struct Medium {
     txTypes.push_back(buf[0] & 0x1F);
     frames.emplace_back(buf, buf + len);
     if (drop && drop(from, buf, len)) return;
+    std::vector<uint8_t> f(buf, buf + len);
+    if (mangle) mangle(from, f);
     for (auto& n : nodes) {
       if (n->radio.idx == from) continue;
       double d = distanceM(nodes[from]->pos, n->pos);
       if (d > rangeM) continue;
       float rssi = static_cast<float>(-129 + 20 * (1 - d / rangeM));
-      n->router->onReceive(buf, len, rssi, now);
+      n->router->onReceive(f.data(), f.size(), rssi, now);
     }
   }
   uint32_t count(PType t) const {
@@ -1998,6 +2007,284 @@ static void testNoPlaintextDm() {
   }
 }
 
+// ------------------------------------------------ authenticated receipts --
+// G1 (DESIGN §9.1.2, wire revision 2).
+
+// What a revision 1 node puts on the air: ACKs with no payload, LINK_ACKs of
+// 5 bytes, SOS_ACKs of 2. Applied to the frames of node `idx` only.
+static void stripToRevision1(std::vector<uint8_t>& f) {
+  Packet p;
+  if (!decode(f.data(), f.size(), p)) return;
+  size_t keep = p.type == PType::Ack ? 0 : p.type == PType::LinkAck ? 5 : p.type == PType::SosAck ? 2 : SIZE_MAX;
+  if (keep == SIZE_MAX || p.payload.size() <= keep) return;
+  p.payload.resize(keep);
+  uint8_t buf[kMaxFrame];
+  size_t n = encode(p, buf, sizeof buf);
+  f.assign(buf, buf + n);
+}
+
+static std::vector<uint8_t> frameOf(const Packet& p) {
+  uint8_t buf[kMaxFrame];
+  size_t n = encode(p, buf, sizeof buf);
+  return std::vector<uint8_t>(buf, buf + n);
+}
+
+static void testReceiptMacPrimitives() {
+  std::printf("crypto: receipt MAC and SOS ack signature\n");
+  uint8_t k[32], k2[32], mac[kAckMacSize], mac2[kAckMacSize];
+  fillKey(k, 41);
+  fillKey(k2, 42);
+  ackMac(k, 1, 2, 3, mac);
+  CHECK(ackMacCheck(k, 1, 2, 3, mac));
+  CHECK(!ackMacCheck(k2, 1, 2, 3, mac));   // another key
+  CHECK(!ackMacCheck(k, 2, 1, 3, mac));    // roles swapped
+  CHECK(!ackMacCheck(k, 1, 2, 4, mac));    // another message
+  ackMac(k, 1, 2, 4, mac2);
+  CHECK(std::memcmp(mac, mac2, kAckMacSize) != 0);
+  mac[7] ^= 0x80;
+  CHECK(!ackMacCheck(k, 1, 2, 3, mac));
+  // pinned vector: changing the construction breaks interop between revision 2 nodes
+  uint8_t z[32] = {0}, v[kAckMacSize];
+  ackMac(z, 0x11223344, 0x55667788, 0x99AABBCC, v);
+  const uint8_t want[kAckMacSize] = {0x16, 0x94, 0xfe, 0x21, 0x84, 0x4f, 0x78, 0x36};   // self-generated, a regression pin
+  CHECK(std::memcmp(v, want, kAckMacSize) == 0);
+
+  uint8_t seed[32], pub[32], sig[kSigSize];
+  uint32_t id = identity(seed, 7);
+  ed25519Public(seed, pub);
+  sosAckSign(seed, id, 0xAABBCCDD, 9, sig);
+  CHECK(sosAckCheck(pub, id, 0xAABBCCDD, 9, sig));
+  CHECK(!sosAckCheck(pub, id, 0xAABBCCDD, 10, sig));      // another seq
+  CHECK(!sosAckCheck(pub, id, 0xAABBCCDE, 9, sig));       // another SOS source
+  CHECK(!sosAckCheck(pub, id + 1, 0xAABBCCDD, 9, sig));   // another responder
+  uint8_t cs[kSigSize];
+  sosCancelSign(seed, id, 9, cs);                          // a cancel signature is no ack
+  CHECK(!sosAckCheck(pub, id, 0xAABBCCDD, 9, cs));
+}
+
+static void testAuthenticatedAck() {
+  std::printf("router: DM receipts carry a MAC; forged and stripped receipts are refused\n");
+  Medium m;
+  auto& a = m.add(800, 0);
+  auto& b = m.add(801, 1.5);
+  uint8_t sa[32], sb[32], pa[32], pb[32];
+  fillKey(sa, 51);
+  fillKey(sb, 52);
+  x25519Public(sa, pa);
+  x25519Public(sb, pb);
+  a.router->setIdentityKey(sa);
+  b.router->setIdentityKey(sb);
+  CHECK(a.router->addPeerKey(801, pb) && b.router->addPeerKey(800, pa));
+  m.run(5000);
+
+  // 1. a real receipt: proven with the DM key, reported once
+  uint32_t mid = a.router->send(801, {'h', 'i'}, m.now);
+  m.run(20000);
+  CHECK(b.app.got.size() == 1);
+  CHECK(a.app.delivered.size() == 1 && a.app.delivered[0] == mid);
+  CHECK(a.app.deliveredProof.size() == 1 && a.app.deliveredProof[0] == kProofFull);
+  bool macOnAir = false;
+  for (auto& f : m.frames) {
+    Packet p;
+    if (decode(f.data(), f.size(), p) && p.type == PType::Ack && p.src == 801)
+      macOnAir = p.payload.size() == kAckMacSize;
+  }
+  CHECK(macOnAir);
+
+  // 2. forged receipts for a message b has not received yet: b's receipts are
+  // lost for now, and a third party injects acks in b's name
+  m.drop = [](int from, const uint8_t* buf, size_t) {
+    uint8_t t = buf[0] & 0x1F;
+    return from == 1 && (t == static_cast<uint8_t>(PType::Ack) || t == static_cast<uint8_t>(PType::LinkAck));
+  };
+  uint32_t mid2 = a.router->send(801, {'y', 'o'}, m.now);
+  m.run(3000);
+  Packet f;
+  f.type = PType::Ack;
+  f.src = 801;
+  f.dst = 800;
+  f.msgId = mid2;
+  f.hopsLeft = 14;
+  f.payload.assign(kAckMacSize, 0x5A);   // a guessed MAC
+  auto bad = frameOf(f);
+  a.router->onReceive(bad.data(), bad.size(), -90, m.now);
+  f.payload.clear();                     // stripped: as an older node would send it
+  bad = frameOf(f);
+  a.router->onReceive(bad.data(), bad.size(), -90, m.now);
+  Packet la;                             // a forged link ack, as from b handed the frame
+  la.type = PType::LinkAck;
+  la.mode = Mode::Unicast;
+  la.src = 801;
+  la.dst = kBroadcast;
+  la.msgId = mid2;
+  la.hopsLeft = 0;
+  la.prevHop = shortId(801);
+  la.nextHop = shortId(800);
+  la.payload = {static_cast<uint8_t>(PType::Data), 0x20, 0x03, 0, 0};   // Data from 800
+  bad = frameOf(la);
+  a.router->onReceive(bad.data(), bad.size(), -90, m.now);
+  CHECK(a.app.delivered.size() == 1);    // none of them counted
+  CHECK(a.router->stats().ackForged >= 2);
+  // the real receipt still counts once it gets through
+  m.drop = nullptr;
+  m.run(120000);
+  CHECK(a.app.delivered.size() == 2 && a.app.delivered[1] == mid2 && a.app.deliveredProof[1] == kProofFull);
+}
+
+static void testReceiptInterop() {
+  std::printf("router: receipts between revision 1 and revision 2 nodes\n");
+  for (bool strict : {false, true}) {
+    Medium m;
+    m.tweak = [strict](Config& c) {
+      if (c.nodeId == 810) c.requireAckMac = strict;
+    };
+    auto& a = m.add(810, 0);       // revision 2
+    auto& old = m.add(811, 1.5);   // emulated revision 1: its receipts lose their MAC on the air
+    uint8_t sa[32], so[32], pa[32], po[32];
+    fillKey(sa, 61);
+    fillKey(so, 62);
+    x25519Public(sa, pa);
+    x25519Public(so, po);
+    a.router->setIdentityKey(sa);
+    old.router->setIdentityKey(so);
+    CHECK(a.router->addPeerKey(811, po) && old.router->addPeerKey(810, pa));
+    m.mangle = [](int from, std::vector<uint8_t>& fr) {
+      if (from == 1) stripToRevision1(fr);
+    };
+    m.run(5000);
+    uint32_t mid = a.router->send(811, {'o', 'k'}, m.now);
+    m.run(30000);
+    CHECK(old.app.got.size() == 1);   // revision 1 nodes open revision 2 DMs
+    if (!strict) {
+      // accepted, and reported as unproven
+      CHECK(a.app.delivered.size() == 1 && a.app.delivered[0] == mid && a.app.deliveredProof[0] == kProofNone);
+    } else {
+      CHECK(a.app.delivered.empty() && a.router->stats().ackForged > 0);
+    }
+  }
+  // revision 2 receipt, revision 1 originator: an older node ignores the ACK
+  // payload, and a relay passes it on unchanged (the MAC is inside the CRC)
+  {
+    Medium m;
+    for (int i = 0; i < 3; ++i) m.add(820 + i, 2.0 * i);
+    auto& a = *m.nodes[0];
+    auto& d = *m.nodes[2];
+    uint8_t sa[32], sd[32], pa[32], pd[32];
+    fillKey(sa, 71);
+    fillKey(sd, 72);
+    x25519Public(sa, pa);
+    x25519Public(sd, pd);
+    a.router->setIdentityKey(sa);
+    d.router->setIdentityKey(sd);
+    CHECK(a.router->addPeerKey(822, pd) && d.router->addPeerKey(820, pa));
+    m.run(5000);
+    a.router->addKnownPosition(822, d.pos, m.now);
+    uint32_t mid = a.router->send(822, {'r', 'e', 'l'}, m.now);
+    m.run(30000);
+    CHECK(a.app.delivered.size() == 1 && a.app.delivered[0] == mid && a.app.deliveredProof[0] == kProofFull);
+    bool relayedWithMac = false;   // the relay's copy of the ack still carries the MAC
+    for (auto& fr : m.frames) {
+      Packet p;
+      if (decode(fr.data(), fr.size(), p) && p.type == PType::Ack && p.src == 822 && p.prevHop == shortId(821))
+        relayedWithMac = p.payload.size() == kAckMacSize;
+    }
+    CHECK(relayedWithMac);
+  }
+  // a DM sealed with the channel key (no DM key for the peer): proven with the
+  // channel key only
+  {
+    Medium m;
+    auto& a = m.add(830, 0);
+    auto& b = m.add(831, 1.5);
+    uint8_t ck[32];
+    fillKey(ck, 73);
+    a.router->setChannelKey(ck);
+    b.router->setChannelKey(ck);
+    m.run(5000);
+    a.router->send(831, {'c'}, m.now);
+    m.run(30000);
+    CHECK(b.app.got.size() == 1);
+    CHECK(a.app.delivered.size() == 1 && a.app.deliveredProof[0] == kProofPartial);
+  }
+}
+
+static void testSignedSosAck() {
+  std::printf("router: SOS acks are signed; forged ones are dropped, unsigned ones marked\n");
+  uint8_t sa[32], sb[32], sc[32];
+  uint32_t ida = identity(sa, 1), idb = identity(sb, 100), idc = identity(sc, 160);
+  // a stranger responds: signed by a key new to the source
+  {
+    Medium m;
+    auto& a = m.add(ida, 0);
+    auto& b = m.add(idb, 2, 0, true);
+    CHECK(a.router->setSigningKey(sa, "a") && b.router->setSigningKey(sb, "b"));
+    m.run(1000);
+    CHECK(a.router->startSos("help", 40, 3, m.now));
+    m.run(5000);
+    CHECK(a.app.sosAcks.size() == 1 && a.app.sosAcks[0].first == idb);
+    CHECK(a.app.sosAckProof.size() == 1 && a.app.sosAckProof[0] <= kProofFull &&
+          a.app.sosAckProof[0] >= kProofPartial);
+    bool signedOnAir = false;
+    for (auto& f : m.frames) {
+      Packet p;
+      if (decode(f.data(), f.size(), p) && p.type == PType::SosAck)
+        signedOnAir = p.payload.size() == 2 + kSigSize + kKeySize && f.size() <= kMaxFrame;
+    }
+    CHECK(signedOnAir);
+  }
+  // a known contact responds (its key learned by IDENT first): full proof
+  {
+    Medium m;
+    auto& a = m.add(ida, 0);
+    auto& b = m.add(idb, 2, 0, true);
+    CHECK(a.router->setSigningKey(sa, "a") && b.router->setSigningKey(sb, "b"));
+    m.run(20000);
+    CHECK(a.router->hasPeerKey(idb));
+    CHECK(a.router->startSos("help", 40, 3, m.now));
+    m.run(5000);
+    CHECK(a.app.sosAcks.size() == 1 && a.app.sosAckProof[0] == kProofFull);
+  }
+  // forgeries: c signs an ack in b's name, or with b's ID but its own key;
+  // an unsigned ack (an older node's) is still shown, marked unverified
+  {
+    Medium m;
+    auto& a = m.add(ida, 0);
+    auto& b = m.add(idb, 2);
+    CHECK(a.router->setSigningKey(sa, "a") && b.router->setSigningKey(sb, "b"));
+    m.run(20000);   // a holds b's key
+    CHECK(a.router->startSos("help", 40, 3, m.now));
+    m.run(2000);
+    uint16_t seq = 1;
+    Packet f;
+    f.type = PType::SosAck;
+    f.prio = kPrioSos;
+    f.mode = Mode::ScopedFlood;
+    f.src = idb;
+    f.dst = ida;
+    f.hopsLeft = 14;
+    auto inject = [&](uint32_t mid, const uint8_t* signSeed, uint32_t signAs) {
+      f.msgId = mid;
+      f.payload = {static_cast<uint8_t>(seq), static_cast<uint8_t>(seq >> 8)};
+      if (signSeed) {
+        uint8_t sig[kSigSize], pub[32];
+        sosAckSign(signSeed, signAs, ida, seq, sig);
+        ed25519Public(signSeed, pub);
+        f.payload.insert(f.payload.end(), sig, sig + kSigSize);
+        f.payload.insert(f.payload.end(), pub, pub + 32);
+      }
+      auto fr = frameOf(f);
+      a.router->onReceive(fr.data(), fr.size(), -90, m.now);
+    };
+    inject(0x1001, sc, idb);   // c's key does not hash to b's ID
+    inject(0x1002, sc, idc);   // signed for another responder than the header names
+    CHECK(a.app.sosAcks.empty() && a.router->stats().sosAckForged == 2);
+    inject(0x1003, sb, idb);   // the real thing (as b would send it)
+    CHECK(a.app.sosAcks.size() == 1 && a.app.sosAckProof.back() == kProofFull);
+    inject(0x1004, nullptr, 0);   // unsigned: an older responder
+    CHECK(a.app.sosAcks.size() == 2 && a.app.sosAckProof.back() == kProofNone);
+  }
+}
+
 static void testSosCancel() {
   std::printf("router: a signed SOS cancel clears the alert; a forged one does not\n");
   Medium m;
@@ -2828,6 +3115,10 @@ int main() {
   testDuplicateSuppression();
   testEncryptedRouting();
   testMsgIdCounter();
+  testReceiptMacPrimitives();
+  testAuthenticatedAck();
+  testReceiptInterop();
+  testSignedSosAck();
   testSosPartitionedChain();
   testSosLostOffer();
   testSosKnownNeighbor();

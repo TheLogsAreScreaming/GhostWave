@@ -556,8 +556,12 @@ bool encodeFrom(const FromRadio& m, Bytes& out) {
       s.fx32(1, m.dest);
       s.fx32(2, m.msgId);
       s.u32(3, m.clientMsgId);
-      if (m.kind == FromKind::Delivered) s.optSint(4, m.rssiDbm);
-      else if (m.held) s.boolean(4, true);
+      if (m.kind == FromKind::Delivered) {
+        s.optSint(4, m.rssiDbm);
+        s.u32(5, m.proof);
+      } else if (m.held) {
+        s.boolean(4, true);
+      }
       break;
     case FromKind::Sos:
       s.fx32(1, m.src);
@@ -570,6 +574,7 @@ bool encodeFrom(const FromRadio& m, Bytes& out) {
     case FromKind::SosAck:
       s.fx32(1, m.src);
       s.u32(2, m.seq);
+      s.u32(3, m.proof);
       break;
     case FromKind::SosCancelled:
       s.fx32(1, m.src);
@@ -720,6 +725,7 @@ bool decodeFrom(const uint8_t* p, size_t n, FromRadio& m) {
             case 2: return ok(x.fx32(m.msgId));
             case 3: return ok(x.u32(m.clientMsgId));
             case 4: return k == FromKind::Delivered ? ok(x.optSint(m.rssiDbm)) : ok(x.boolean(m.held));
+            case 5: return k == FromKind::Delivered ? ok(x.u32(m.proof)) : 0;
           }
           return 0;
         case FromKind::Sos:
@@ -735,6 +741,7 @@ bool decodeFrom(const uint8_t* p, size_t n, FromRadio& m) {
         case FromKind::SosAck:
           if (g == 1) return ok(x.fx32(m.src));
           if (g == 2) return ok(x.u32(m.seq));
+          if (g == 3) return ok(x.u32(m.proof));
           return 0;
         case FromKind::SosCancelled:
           if (g == 1) return ok(x.fx32(m.src));
