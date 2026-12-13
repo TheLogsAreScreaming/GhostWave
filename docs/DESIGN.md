@@ -656,8 +656,9 @@ for DMs once a session exists.
 Specified in [CLIENT_PROTOCOL.md](CLIENT_PROTOCOL.md), schema in `proto/ghostwave.proto`
 (protocol version 1).
 
-- Transports: TCP (Pi daemon, `ghostwaved --client-tcp`, done); BLE (Nordic UART-style
-  service) and USB serial on the MCU boards, planned. All carry the same frames.
+- Transports: TCP (Pi daemon, `ghostwaved --client-tcp`); BLE (a GhostWave GATT service) on
+  the nRF52 boards and, from firmware dev.10, the ESP32 boards; USB serial on the MCU boards
+  (dev.19). All carry the same frames ([CLIENT_PROTOCOL.md](CLIENT_PROTOCOL.md) §1).
 - Framing: `0x94 0xC3 len_lo len_hi version` + protobuf `ToRadio`/`FromRadio`, at most
   180 bytes a frame so one frame fits one BLE write. The same framing idea as Meshtastic,
   so existing serial tooling is easy to adapt, but the schema is ours.
@@ -690,7 +691,8 @@ Identity mapping is explicit (the user pairs contacts). The bridge never forward
   hardware.** Firmware must cap the E22P's 30 dBm output per preset.
 - EU 869.4–869.65 MHz: 500 mW ERP, 10 % duty cycle. Enforced in the MCU firmware (`region eu868`):
   a sliding hour of airtime, counted in RAM, so a reboot forgets it. At the cap, frames wait up to a
-  minute and are then dropped until airtime frees up. As §6.1 says, this includes SOS.
+  minute and are then dropped until airtime frees up. As §6.1 says, this includes SOS. The Pi
+  daemon `ghostwaved` has no duty-cycle limiter: on EU frequencies it is not compliant as it stands.
 
 ---
 
@@ -705,7 +707,7 @@ Identity mapping is explicit (the user pairs contacts). The bridge never forward
 4. The forwarding area helps dense meshes a lot but costs sparse ones some latency (§14).
    The 10-neighbor gate is a first guess.
 5. Bridge identity model.
-6. Not yet implemented in firmware: client protocol. Implemented since v0.1: ChaCha20-Poly1305
+6. The client protocol (§10) is implemented on the Pi daemon and the MCU boards. Implemented since v0.1: ChaCha20-Poly1305
    AEAD for DATA (DM + channel keys), the SOS lane (§8), IDENT (§4.5, including the Pi daemon,
    which generates an Ed25519 identity; peer key files are optional and `--legacy-x25519` keeps
    an old X25519 key, with no IDENT sent), Ed25519 → X25519 secret-key conversion and

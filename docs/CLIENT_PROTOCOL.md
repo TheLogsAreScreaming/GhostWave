@@ -189,8 +189,9 @@ Notes on the requests:
   beacon can be 15 minutes apart. `uptime_s` is as of that beacon (add `age_s` for now). For this
   node's own ID the answer is what its next beacon would carry (`NOT_FOUND` if it sends none).
   Battery is in Status as before; `ghostwaved` has no battery reading, only uptime.
-- **SetName** changes the IDENT name (`ghostwaved` keeps it across restarts). Nodes without an
-  Ed25519 identity, such as the MCU firmware today, answer `NO_IDENTITY`. Peers see it as
+- **SetName** changes the IDENT name (`ghostwaved` keeps it across restarts, the MCU boards in
+  flash). Nodes without an Ed25519 identity answer `NO_IDENTITY`: an MCU board first set up by an
+  older build keeps its X25519 identity (§9), as does `ghostwaved --legacy-x25519`. Peers see it as
   `PeerIdent{is_new = false}`. A new `Hello` returns it in `NodeInfo.name`.
 
 ### Node → app (`FromRadio`)

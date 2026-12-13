@@ -89,8 +89,9 @@ saved) or from `setpos <lat> <lon>` (saved). `pos` says which one it is using.
 
 ## 3. Pair a phone
 
-The GhostWave app does not speak BLE yet (a later app release adds it). Until then, you can check
-pairing and the link with Nordic's free **nRF Connect** app (iOS or Android):
+The GhostWave app pairs over Bluetooth itself (Connect → **Find Bluetooth nodes**; see
+`app/README.md`, "First Bluetooth connection"). To check pairing and the link without the app, use
+Nordic's free **nRF Connect** app (iOS or Android):
 
 1. Each pairing uses a new random key. With a RAK1921 OLED fitted it is shown there; it is always
    printed on the USB serial console, so keep the console open. `ble pin <6 digits>` sets a fixed key

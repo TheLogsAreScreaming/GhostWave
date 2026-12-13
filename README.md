@@ -23,10 +23,10 @@ GhostWave is an experimental, independent off-grid mesh protocol—not a Meshtas
 |---|---|
 | Portable protocol core and host tests | Automated builds and tests available |
 | Raspberry Pi daemon / UDP virtual radio | Builds and virtual-mesh demonstration available |
-| Heltec Wireless Tracker V2 / Heltec V3 | PlatformIO compile checks; physical radio operation not verified |
+| Heltec Wireless Tracker V2 / Heltec V3 | PlatformIO compile checks, with the BLE client link (untested on these boards); physical radio operation not verified |
 | RAK4631 (nRF52840) | PlatformIO UF2 build with a BLE client link; physical radio operation not verified ([flashing and bench test](docs/hardware/RAK4631_FLASHING.md)) |
 | T1000-E (nRF52840, LR1110) | PlatformIO UF2 build with BLE, GPS, SOS button and buzzer; physical radio operation not verified ([flashing and bench test](docs/hardware/T1000E_FLASHING.md)) |
-| Phone app (`app/`, Flutter) | Builds in CI (Android APK, iOS without signing); connects over TCP; not tested on a phone |
+| Phone app (`app/`, Flutter) | Builds in CI (Android APK, iOS without signing); connects over TCP, Bluetooth or USB serial; not tested on a phone |
 | Store-and-forward encrypted DM and SOS | Simulated, but intermittent SOS delivery failures are under investigation |
 | Hardware release | **Not ready**; hardware verification and release-readiness checks remain required |
 
@@ -71,7 +71,8 @@ app/                   phone app (Flutter, Android + iOS) over the client link; 
 ## Phone app
 
 [`app/`](app/README.md) is the GhostWave phone app (Flutter, Android + iOS). It connects to a node over
-the client link (TCP to `ghostwaved --client-tcp` today; BLE later) and generates its protocol code from
+the client link (TCP to `ghostwaved --client-tcp`, Bluetooth to the MCU boards, or their USB cable; see
+[CLIENT_PROTOCOL.md §1](docs/CLIENT_PROTOCOL.md)) and generates its protocol code from
 [`proto/ghostwave.proto`](proto/ghostwave.proto). With no radios, run `firmware/pi/tools/vmesh_lan.sh -n 4
 --lan` on a computer and point the app at one of the printed addresses. Android builds (development,
 untested on a phone) are published on
@@ -372,8 +373,9 @@ These replace `ghostwaved`'s command-line options. They are saved in NVS:
 word 0x24, CRC on. Channel-busy checks use CAD. **Power:** `power` sets the level at the antenna port.
 On the Tracker V2, the firmware subtracts the KCT8103L front end's gain before setting the SX1262. It
 uses Meshtastic's gain table, which we have not measured. Every board is capped at 22 dBm, the most a
-bare SX1262 can do, until a rule path is chosen (DESIGN §12). Only US 902–928 MHz is supported; the EU
-duty-cycle limiter is not ported yet.
+bare SX1262 can do, until a rule path is chosen (DESIGN §12). US 902–928 MHz is the default; `region
+eu868` selects 869.4625–869.5875 MHz with the 10 % per-hour duty-cycle cap enforced in the firmware, SOS
+included (DESIGN §12). The Pi daemon `ghostwaved` has no duty-cycle limiter.
 
 **Memory:** the router's tables are bounded. The store holds 64 messages and the SOS table 16
 originators. The duplicate-suppression table holds 512 entries, and the neighbor and location tables

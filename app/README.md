@@ -3,8 +3,9 @@
 The phone app (Android + iOS, Flutter) for the GhostWave backcountry LoRa mesh. It drives one GhostWave
 node over the **client link** defined in [`docs/CLIENT_PROTOCOL.md`](../docs/CLIENT_PROTOCOL.md) and
 [`proto/ghostwave.proto`](../proto/ghostwave.proto).
-That link is TCP to a Pi or computer (`ghostwaved --client-tcp`), or Bluetooth to a RAK4631 or T1000-E node.
-Heltec boards have no client link over Bluetooth.
+That link is TCP to a Pi or computer (`ghostwaved --client-tcp`), Bluetooth to an MCU board, or that
+board's USB cable. Bluetooth works on the nRF52 boards (RAK4631, T1000-E and the other RAK builds) and,
+from firmware dev.10, on the ESP32 boards (Heltec, LilyGO, XIAO), where it is untested on hardware.
 
 It lives in `app/` of the GhostWave repo, next to the firmware it talks to, and shares no code with
 any other mesh app.
@@ -164,7 +165,7 @@ paid Apple Developer account (TestFlight). That decision is still open. Android 
 
 ## First Bluetooth connection (checklist)
 
-Bluetooth nodes are the RAK4631 and T1000-E builds. The Heltec builds have no client link over Bluetooth.
+Every MCU board build serves the Bluetooth link: the nRF52 boards, and the ESP32 boards from firmware dev.10 (not yet tried on hardware).
 
 1. Flash the node and open its USB serial console at 115200 baud. Check it prints `BLE "GhostWave-xxxx" advertising`.
 2. In the app: Connect → **Find Bluetooth nodes**, and allow Nearby devices. Your node should be listed with its signal.
