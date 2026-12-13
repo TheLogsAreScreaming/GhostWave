@@ -1220,6 +1220,12 @@ void gwSetup() {
   uint32_t seed[2];
   gw::mcu::secureRandom(reinterpret_cast<uint8_t*>(seed), sizeof seed);
   g_cfg.rngSeed = static_cast<uint64_t>(seed[0]) << 32 | seed[1];
+  g_cfg.msgIdStart = gw::mcu::loadMsgIdLimit();   // 0 (none yet): a random start
+  g_cfg.saveMsgIdLimit = [](uint32_t limit) {
+    if (gw::mcu::saveMsgIdLimit(limit)) return true;
+    Serial.println("cannot save the msg_id mark: not sending encrypted messages");
+    return false;
+  };
   g_router.reset(new gw::Router(g_cfg, g_radio, g_app));
   g_signing = g_set.edIdentity && g_router->setSigningKey(g_set.secret.data(), g_set.name);
   if (g_set.edIdentity && !g_signing) {

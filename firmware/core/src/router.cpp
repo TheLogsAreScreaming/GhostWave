@@ -14,6 +14,7 @@ namespace {
 constexpr uint64_t kSeenLifetimeMs = 3600 * 1000;
 constexpr uint64_t kNbFreshMs = 20 * 60 * 1000;
 constexpr uint32_t kJitterMs = 120;
+constexpr uint32_t kMsgIdBlock = 128;   // msg_ids saved ahead per write (DESIGN §9.1)
 constexpr uint64_t kTickMs = 30 * 1000;
 constexpr size_t kLocCapacity = 512;
 constexpr size_t kGossipEntries = 3;
@@ -147,7 +148,30 @@ bool seqNewer(uint16_t a, uint16_t b) { return static_cast<int16_t>(a - b) > 0; 
 Router::Router(const Config& cfg, RadioPort& radio, AppPort& app)
     : cfg_(cfg), radio_(radio), app_(app),
       rng_(cfg.rngSeed ? cfg.rngSeed : (0xA5A5ull << 32) ^ cfg.nodeId),
-      tokensMs_(cfg.budgetDepthMs) {}
+      tokensMs_(cfg.budgetDepthMs) {
+  nextMsgId_ = cfg.msgIdStart ? cfg.msgIdStart : (rng_.next() & 0x7FFFFFFFu) | 1;
+  msgIdReserved_ = nextMsgId_;   // the first send saves a mark
+}
+
+// The next msg_id for a sealed DATA frame, or 0 if none may be used. The
+// nonce is src || msg_id || 0 (packet.h), so msg_id must never repeat for one
+// source: it counts up, and a block of ids is saved as used before the first
+// of them goes out, so a restart continues past every id it may have sent.
+uint32_t Router::takeMsgId() {
+  if (nextMsgId_ == 0) return 0;
+  if (nextMsgId_ >= msgIdReserved_) {
+    uint64_t lim = static_cast<uint64_t>(nextMsgId_) + kMsgIdBlock;
+    uint32_t limit = lim > 0xFFFFFFFFull ? 0xFFFFFFFFu : static_cast<uint32_t>(lim);
+    if (cfg_.saveMsgIdLimit && !cfg_.saveMsgIdLimit(limit)) {
+      ++stats_.msgIdSaveFail;
+      return 0;
+    }
+    msgIdReserved_ = limit;
+  }
+  uint32_t id = nextMsgId_;
+  nextMsgId_ = id == 0xFFFFFFFEu ? 0 : id + 1;   // 0xFFFFFFFF is the mark's ceiling, never an id
+  return id;
+}
 
 Router::~Router() {
   wipe(idKey_.data(), idKey_.size());
@@ -366,7 +390,8 @@ uint32_t Router::send(uint32_t dst, const std::vector<uint8_t>& payload, uint64_
   p.type = PType::Data;
   p.src = cfg_.nodeId;
   p.dst = dst;
-  p.msgId = rng_.next() | 1;
+  p.msgId = takeMsgId();
+  if (!p.msgId) return 0;
   p.hopsLeft = cfg_.hopLimit;
   p.payload = payload;
   if (havePos_) {
@@ -1153,7 +1178,8 @@ uint32_t Router::sendChannel(uint32_t chanId, const std::vector<uint8_t>& payloa
   p.mode = Mode::ScopedFlood;
   p.src = cfg_.nodeId;
   p.dst = kBroadcast;
-  p.msgId = rng_.next() | 1;
+  p.msgId = takeMsgId();
+  if (!p.msgId) return 0;
   p.hopsLeft = cfg_.channelHops;
   p.prevHop = me16();
   p.payload = payload;

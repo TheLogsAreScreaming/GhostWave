@@ -337,6 +337,7 @@ struct Medium {
   bool requireBeaconMac = false;
   bool allowPlaintextDm = true;   // most routing tests send without keys; see testNoPlaintextDm
   uint16_t chanRelayLimit = Config{}.chanRelayPerSourcePerMin;
+  std::function<void(Config&)> tweak;   // per-node config changes, before the router is made
   uint64_t now = 0;
   uint32_t txCount = 0;
   std::vector<uint8_t> txTypes;
@@ -357,6 +358,7 @@ struct Medium {
     c.allowPlaintextDm = allowPlaintextDm;
     c.chanRelayPerSourcePerMin = chanRelayLimit;
     applyBeaconTiming(beaconMinS, beaconMaxS, c);
+    if (tweak) tweak(c);
     n->router = std::make_unique<Router>(c, n->radio, n->app);
     n->app.router = n->router.get();
     n->pos = {45.0 + kmNorth * 0.0089932, -110.0 + kmEast * 0.0127, true};
@@ -1168,6 +1170,138 @@ static void testEncryptedRouting() {
   m.run(30000);
   CHECK(m.nodes[3]->app.got.size() == 1);
   CHECK(m.nodes[3]->router->stats().rxAuthFail > authBefore);
+}
+
+// G2 (DESIGN §9.1): the AEAD nonce is src || msg_id || 0, so a sealed frame's
+// msg_id must never repeat for one source. It counts up from a saved mark,
+// which is saved a block ahead before use, so a restart cannot reuse one.
+static void testMsgIdCounter() {
+  std::printf("router: sealed msg_ids count up from a saved mark, across restarts\n");
+  std::vector<uint32_t> saved;
+  Medium m;
+  m.tweak = [&](Config& c) {
+    if (c.nodeId != 700) return;
+    c.msgIdStart = 5000;
+    c.saveMsgIdLimit = [&saved](uint32_t lim) {
+      saved.push_back(lim);
+      return true;
+    };
+  };
+  auto& a = m.add(700, 0);
+  auto& b = m.add(701, 1);
+  uint8_t sa[32], sb[32], pa[32], pb[32], ck[32];
+  fillKey(sa, 31);
+  fillKey(sb, 32);
+  fillKey(ck, 33);
+  x25519Public(sa, pa);
+  x25519Public(sb, pb);
+  a.router->setIdentityKey(sa);
+  b.router->setIdentityKey(sb);
+  CHECK(a.router->addPeerKey(701, pb) && b.router->addPeerKey(700, pa));
+  uint32_t chan = a.router->addGroupChannel(ck);
+  CHECK(saved.empty());   // nothing saved until an id is used
+  std::vector<uint32_t> ids;
+  for (int i = 0; i < 130; ++i)
+    ids.push_back(i % 10 == 9 ? a.router->sendChannel(chan, {'c'}, m.now) : a.router->send(701, {'x'}, m.now));
+  bool consecutive = true;
+  for (size_t i = 0; i < ids.size(); ++i) consecutive = consecutive && ids[i] == 5000 + i;
+  CHECK(consecutive);   // DMs and channel messages share one counter
+  CHECK(saved.size() == 2 && saved[0] == 5128 && saved[1] == 5256);
+
+  // the frame on the air opens with the v1 nonce and AD, built here by hand
+  // with Monocypher: nothing changed for receivers, so older nodes read these
+  // frames unchanged
+  m.run(20000);
+  {
+    Packet q;
+    bool found = false;
+    for (auto it = m.frames.rbegin(); it != m.frames.rend() && !found; ++it)
+      found = decode(it->data(), it->size(), q) && q.type == PType::Data && q.src == 700 && q.dst == 701;
+    CHECK(found && q.encrypted && std::count(ids.begin(), ids.end(), q.msgId) == 1);
+    uint8_t k[32], nonce[12] = {0}, ad[kHeaderSize + kPosSize + 1] = {0};
+    CHECK(dmKey(sb, pa, k));
+    auto put32 = [](uint8_t* o, uint32_t v) {
+      for (int i = 0; i < 4; ++i) o[i] = static_cast<uint8_t>(v >> (8 * i));
+    };
+    put32(nonce, q.src);
+    put32(nonce + 4, q.msgId);
+    ad[0] = static_cast<uint8_t>((1 << 5) | static_cast<uint8_t>(PType::Data));
+    ad[1] = static_cast<uint8_t>((q.prio << 6) | (q.hasSrcPos ? 1 << 3 : 0) | (1 << 1));
+    put32(ad + 3, q.src);
+    put32(ad + 7, q.dst);
+    put32(ad + 11, q.msgId);
+    size_t adLen = kHeaderSize;
+    if (q.hasSrcPos) {
+      packPos(q.srcPos, ad + kHeaderSize);
+      ad[kHeaderSize + kPosSize] = q.srcAge;
+      adLen += kPosSize + 1;
+    }
+    std::vector<uint8_t> plain(q.payload.size());
+    crypto_aead_ctx ctx;
+    crypto_aead_init_ietf(&ctx, k, nonce);
+    CHECK(crypto_aead_read(&ctx, plain.data(), q.tag.data(), ad, adLen, q.payload.data(), q.payload.size()) == 0);
+    CHECK(plain == std::vector<uint8_t>{'x'});
+    Packet wrong = q;
+    wrong.msgId ^= 1;   // the msg_id is part of the nonce: any other id fails
+    CHECK(!aeadOpen(wrong, k, plain));
+  }
+
+  // restart: a router started from the saved mark goes on past every id used
+  {
+    Config c;
+    c.nodeId = 700;
+    c.allowPlaintextDm = false;
+    c.msgIdStart = saved.back();
+    c.saveMsgIdLimit = [&saved](uint32_t lim) {
+      saved.push_back(lim);
+      return true;
+    };
+    Router r(c, a.radio, a.app);
+    r.setIdentityKey(sa);
+    CHECK(r.addPeerKey(701, pb));
+    uint32_t id = r.send(701, {'y'}, m.now);
+    CHECK(id == 5256 && id > ids.back());
+    CHECK(saved.back() == 5256 + 128);
+  }
+  // a mark that cannot be saved refuses the send rather than risk a reused nonce
+  {
+    Config c;
+    c.nodeId = 700;
+    c.msgIdStart = 9000;
+    c.saveMsgIdLimit = [](uint32_t) { return false; };
+    Router r(c, a.radio, a.app);
+    r.setIdentityKey(sa);
+    CHECK(r.addPeerKey(701, pb));
+    CHECK(r.send(701, {'z'}, m.now) == 0);
+    CHECK(r.stats().msgIdSaveFail == 1);
+  }
+  // nothing saved yet (a port without storage, or the first boot after an
+  // update): a random start, so two runs of one node do not start together
+  {
+    Config c1, c2;
+    c1.nodeId = c2.nodeId = 700;
+    c1.rngSeed = 1;
+    c2.rngSeed = 2;
+    Router r1(c1, a.radio, a.app), r2(c2, a.radio, a.app);
+    for (Router* r : {&r1, &r2}) {
+      r->setIdentityKey(sa);
+      CHECK(r->addPeerKey(701, pb));
+    }
+    uint32_t x1 = r1.send(701, {'1'}, m.now), x2 = r2.send(701, {'2'}, m.now);
+    CHECK(x1 != 0 && x2 != 0 && x1 != x2);
+    CHECK(r1.send(701, {'1'}, m.now) == x1 + 1);
+  }
+  // the end of the 32-bit space: no wrap back to ids already used
+  {
+    Config c;
+    c.nodeId = 700;
+    c.msgIdStart = 0xFFFFFFFEu;
+    Router r(c, a.radio, a.app);
+    r.setIdentityKey(sa);
+    CHECK(r.addPeerKey(701, pb));
+    CHECK(r.send(701, {'e'}, m.now) == 0xFFFFFFFEu);
+    CHECK(r.send(701, {'f'}, m.now) == 0);
+  }
 }
 
 static void testSosAckRepeats() {
@@ -2693,6 +2827,7 @@ int main() {
   testDtnBloomOffers();
   testDuplicateSuppression();
   testEncryptedRouting();
+  testMsgIdCounter();
   testSosPartitionedChain();
   testSosLostOffer();
   testSosKnownNeighbor();

@@ -206,6 +206,16 @@ bool saveBlePin(const char* pin) {
   return nvs.ok() && nvs->putString("blepin", pin) == 6;
 }
 
+uint32_t loadMsgIdLimit() {
+  Nvs nvs(true);
+  return nvs.ok() ? nvs->getUInt("msgid", 0) : 0;
+}
+
+bool saveMsgIdLimit(uint32_t limit) {
+  Nvs nvs(false);   // NVS commits each key on its own
+  return nvs.ok() && nvs->putUInt("msgid", limit) == 4;
+}
+
 void loadDevice(DeviceSettings& d) {
   d = DeviceSettings{};
   Nvs nvs(true);

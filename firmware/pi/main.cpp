@@ -20,6 +20,10 @@
 //                     <key file>.pin (mode 600).
 //        [--client-pin PIN]  require this PIN (4-16 digits) on the client link,
 //                     on loopback too. The link is encrypted: docs/CLIENT_PROTOCOL.md §7.
+//        [--rng-seed N]  testing only: fix the router's random source (timing
+//                     jitter), to replay a virtual-mesh run. Default: the OS.
+// <key file>.msgid holds the msg_id high-water mark for encrypted frames
+// (DESIGN §9.1); deleting it while keeping the key risks reusing a nonce.
 // stdin commands:  send <hex-id> <text> | known <hex-id> <lat> <lon> | stats | pos
 //                  keys | peer [<hex-id>] <hex-pubkey> | ident <hex-id>
 //                  sos <text> | sosstop | sosack <hex-id>
@@ -98,6 +102,7 @@ struct Options {
   std::string clientTcp;   // empty = no client link
   std::string clientPin;   // empty = automatic: required unless on loopback
   uint32_t beaconMinS = 0, beaconMaxS = 0;   // 0 = Config defaults
+  uint64_t rngSeed = 0;    // 0 = from the OS random source; set only to replay a test run
 };
 
 using Key32 = std::array<uint8_t, gw::kKeySize>;
@@ -590,6 +595,33 @@ static bool writeNameFile(const std::string& path, const std::string& name) {
   return true;
 }
 
+// <key file>.msgid: the msg_id high-water mark (DESIGN §9.1), decimal. Sealed
+// DATA frames take msg_ids below it, so the AEAD nonce src || msg_id never
+// repeats across restarts. Written atomically (fsync, rename) before use.
+static std::string msgIdFileOf(const std::string& keyFile) { return keyFile + ".msgid"; }
+
+static uint32_t readMsgIdFile(const std::string& path) {
+  std::ifstream f(path);
+  unsigned long long v = 0;
+  if (!(f >> v) || v == 0 || v > 0xFFFFFFFFull) return 0;
+  return static_cast<uint32_t>(v);
+}
+
+static bool writeMsgIdFile(const std::string& path, uint32_t limit) {
+  std::string tmp = path + ".tmp";
+  int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+  if (fd < 0) return false;
+  std::string body = std::to_string(limit) + "\n";
+  bool ok = write(fd, body.data(), body.size()) == static_cast<ssize_t>(body.size());
+  ok = fsync(fd) == 0 && ok;
+  close(fd);
+  if (!ok || rename(tmp.c_str(), path.c_str()) != 0) {
+    unlink(tmp.c_str());
+    return false;
+  }
+  return true;
+}
+
 static bool validNodeName(const std::string& name) {
   if (name.size() > gw::kIdentNameMax) return false;
   for (unsigned char c : name)
@@ -634,6 +666,7 @@ int main(int argc, char** argv) {
     else if (a == "--require-beacon-mac") o.requireBeaconMac = true;
     else if (a == "--responder") o.responder = true;
     else if (a == "--legacy-x25519") o.legacyX25519 = true;
+    else if (a == "--rng-seed") o.rngSeed = std::strtoull(next(), nullptr, 0);
     else if (a == "--beacon-min-s" || a == "--beacon-max-s") {
       const char* v = next();
       if (!gw::parseBeaconSeconds(v, a == "--beacon-min-s" ? o.beaconMinS : o.beaconMaxS)) {
@@ -734,6 +767,23 @@ int main(int argc, char** argv) {
   cfg.requireEncryption = o.requireEnc;
   cfg.requireBeaconMac = o.requireBeaconMac;
   cfg.responder = o.responder;
+  // Timing jitter and the random msg_ids of unencrypted frames. Fixed only on
+  // request (--rng-seed), to replay a virtual-mesh run.
+  if (o.rngSeed) {
+    cfg.rngSeed = o.rngSeed;
+  } else if (!randomBytes(reinterpret_cast<uint8_t*>(&cfg.rngSeed), sizeof cfg.rngSeed)) {
+    std::fprintf(stderr, "no random source for the router\n");
+    return 1;
+  }
+  {
+    const std::string path = msgIdFileOf(o.keyFile);
+    cfg.msgIdStart = readMsgIdFile(path);   // 0 (none yet): a random start
+    cfg.saveMsgIdLimit = [path](uint32_t limit) {
+      if (writeMsgIdFile(path, limit)) return true;
+      std::fprintf(stderr, "cannot save %s: not sending encrypted messages\n", path.c_str());
+      return false;
+    };
+  }
   std::unique_ptr<HostRadio> radio;
 #ifdef GHOSTWAVE_HAVE_E22P
   if (o.radio == "e22p") radio = makeE22pRadio(o.e22p, cfg.phy);

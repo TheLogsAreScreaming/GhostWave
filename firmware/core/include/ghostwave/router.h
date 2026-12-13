@@ -7,6 +7,7 @@
 #pragma once
 
 #include <array>
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
@@ -158,6 +159,14 @@ struct Config {
   double budgetFloor = 0.02;
   double budgetDepthMs = 8000;
   uint64_t rngSeed = 0;
+  // First msg_id for sealed DATA (DESIGN §9.1): the port's saved high-water
+  // mark, so a msg_id, and with it an AEAD nonce, is never used twice under one
+  // key, across restarts too. 0 = nothing saved: start at a random point.
+  uint32_t msgIdStart = 0;
+  // Saves a new high-water mark before any msg_id below it is used. Must be
+  // durable when it returns true; false makes send() and sendChannel() refuse.
+  // Unset: nothing is saved (host tests, tools).
+  std::function<bool(uint32_t limit)> saveMsgIdLimit;
   bool requireEncryption = false;   // drop plaintext DATA addressed to us
   // Send a DM unencrypted when we hold no key for the peer and no channel key.
   // Off: send() refuses instead. Host tests of plaintext routing only.
@@ -196,6 +205,7 @@ struct RouterStats {
   uint32_t beaconMacBad = 0;   // beacons with a wrong MAC, or none when one is required
   uint32_t dtnOffersSkipped = 0;   // spray copies not handed over: the neighbor's filter has them
   uint32_t relayLimited = 0;   // channel frames not relayed: their sender was over its per-minute share
+  uint32_t msgIdSaveFail = 0;  // sends refused: the msg_id high-water mark could not be saved
   uint64_t airMs = 0;
 };
 
@@ -494,6 +504,10 @@ class Router {
   AppPort& app_;
   Rng rng_;
   RouterStats stats_;
+  // msg_ids for sealed DATA: a counter, saved ahead in blocks (DESIGN §9.1)
+  uint32_t takeMsgId();
+  uint32_t nextMsgId_ = 0;      // 0 = the 32-bit space is used up
+  uint32_t msgIdReserved_ = 0;  // ids below this are covered by a saved mark
   struct PingWait {
     uint32_t node, token;
     uint64_t deadline;

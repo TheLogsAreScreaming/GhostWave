@@ -9,6 +9,10 @@
 namespace gw {
 
 constexpr uint8_t kVersion = 1;
+// Changes within version 1 that older nodes still parse and relay (DESIGN
+// §9.1.1). The header carries kVersion only; this number is documentation and
+// what NodeInfo reports.
+constexpr uint8_t kWireRevision = 2;
 constexpr uint32_t kBroadcast = 0xFFFFFFFFu;
 constexpr size_t kHeaderSize = 19;
 constexpr size_t kPosSize = 6;
@@ -73,6 +77,7 @@ bool decode(const uint8_t* in, size_t len, Packet& out);
 size_t encodedSize(const Packet& p);
 
 // ChaCha20-Poly1305 (RFC 8439) over the payload. Nonce = src || msg_id || 0
+// (msg_id must never repeat for one src under one key: Router::takeMsgId)
 // (12 bytes LE). Associated data = the 19-byte header with every mutable bit
 // zeroed (hops byte, prev/next hop, route mode, has_fwd_pos, has_dst_pos), then
 // src_pos + age if present. Set every immutable field before sealing.

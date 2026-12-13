@@ -74,6 +74,11 @@ void loadDevice(DeviceSettings& d);   // defaults when none saved
 bool saveDevice(const DeviceSettings& d);
 // Copies the stored identity secret: Settings::secret is wiped after boot.
 bool loadIdentitySeed(Key32& out);
+// msg_id high-water mark for encrypted frames (DESIGN §9.1): the router saves
+// it before using any msg_id below it, so a restart never reuses an AEAD nonce.
+// 0 = none saved (a random start). Kept apart from Settings, like the BLE PIN.
+uint32_t loadMsgIdLimit();
+bool saveMsgIdLimit(uint32_t limit);
 // Adds or replaces `id`'s key. False when kMaxStoredPeers are already held.
 bool savePeer(Settings& s, uint32_t id, const Key32& pub);
 

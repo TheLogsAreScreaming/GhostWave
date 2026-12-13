@@ -474,8 +474,55 @@ benefit**.
   EdDSA (BLAKE2b-based) so signatures are plain RFC 8032 Ed25519 that any library can check;
   the host tests include the RFC 8032 §7.1 vector. The RFC 8439 test vector in the host tests
   checks that it interoperates with libsodium's `crypto_aead_chacha20poly1305_ietf`.
-- The nonce is unique only while `(src, msg_id)` is. `msg_id` is random 32-bit, so collisions
-  become likely after ~65 k messages per source and key. Make it a persisted counter before v1.0.
+- **Nonce uniqueness (wire revision 2, §9.1.1).** The nonce is unique only while `(src, msg_id)`
+  is, under each key. Up to revision 1, `msg_id` was a random 32-bit value from a non-cryptographic
+  generator. That had two faults:
+  - Collisions became likely after ~65 k messages per source (birthday bound).
+  - ghostwaved seeded that generator from the node ID alone, so every restart of a Pi node
+    replayed the same `msg_id` sequence. The first DM after each restart reused the first nonce
+    of the previous run under the same key: ChaCha20 keystream reuse, which leaks the XOR of two
+    plaintexts, and Poly1305 key reuse, which allows forgeries. MCU boards seeded it from the
+    hardware RNG and had only the birthday problem.
+
+  From revision 2, every sealed DATA frame (DMs and channel messages) takes its `msg_id` from a
+  per-node counter:
+  - It counts up by one per sealed frame; DMs and channel messages share it.
+  - The node saves a high-water mark 128 ids ahead **before** using any id below it:
+    `<key file>.msgid` on ghostwaved (written to a temporary file, fsynced, renamed); `msgid`
+    in NVS on ESP32; `/gw/msgid` (temporary file and rename) on nRF52. After a restart the
+    counter resumes at the saved mark, so at most 128 ids are skipped and none is reused.
+  - If the mark cannot be saved, the node refuses to send encrypted messages (and counts
+    `msgIdSaveFail`) rather than risk reusing an id.
+  - With no saved mark (first boot after the update, or a port without storage), the counter
+    starts at a random 31-bit point. That is no worse than revision 1, and only for the ids
+    used before the first mark is written.
+  - It stops at 0xFFFFFFFE instead of wrapping: about 4 billion messages, far beyond a node's life.
+  - ghostwaved now seeds its generator from the OS random source; `--rng-seed N` fixes it
+    only to replay a virtual-mesh run.
+  - Unencrypted frames (BEACON, SOS, ACK, DIAG) keep random `msg_id`s: no nonce depends on them.
+
+  The nonce construction and the frame format are unchanged, so revision 1 nodes open revision 2
+  frames, and the reverse, with no negotiation (host test `testMsgIdCounter` opens a revision 2
+  frame with the revision 1 nonce built by hand).
+
+  Remaining limits:
+  - Uniqueness is per `src`. Two nodes that share a channel key and hold colliding 32-bit node
+    IDs (§9.2) could repeat a nonce under that key.
+  - Restoring a key file onto a second machine (or deleting `.msgid` while keeping the key)
+    can repeat ids. Never run two nodes from one identity.
+  - **This change needs an independent cryptographic review before it is relied on.**
+
+### 9.1.1 Wire revisions within version 1
+
+The header's 3-bit version field stays 1, and `decode()` drops any other value. Bumping it would
+split a mixed mesh into two meshes that cannot relay for each other. Changes that older nodes can
+still parse and relay are therefore numbered as **wire revisions** of version 1 (`kWireRevision`
+in `packet.h`):
+
+| Revision | Changes | Older nodes |
+|---|---|---|
+| 1 | the original v1 | — |
+| 2 | Sealed DATA `msg_id` from a saved counter (§9.1). | Parse, relay and open every revision 2 frame: nothing on the air changed. |
 
 ### 9.2 Known weaknesses in v1
 

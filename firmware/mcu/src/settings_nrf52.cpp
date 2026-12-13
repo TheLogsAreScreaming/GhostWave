@@ -333,6 +333,37 @@ bool saveBle(const Settings& s) { return saveAll(s); }
 namespace {
 constexpr const char* kBlePinPath = "/gw/blepin";
 constexpr const char* kDevicePath = "/gw/device";   // version 1: screen-off s (u32 LE), flags
+constexpr const char* kMsgIdPath = "/gw/msgid";     // u32 LE high-water mark
+constexpr const char* kMsgIdTmp = "/gw/msgid.tmp";
+
+uint32_t readMsgId(const char* path) {
+  Adafruit_LittleFS_Namespace::File f(InternalFS);
+  if (!f.open(path, Adafruit_LittleFS_Namespace::FILE_O_READ)) return 0;
+  uint8_t b[4] = {0};
+  const bool ok = f.read(b, sizeof b) == static_cast<int>(sizeof b);
+  f.close();
+  return ok ? uint32_t(b[0]) | uint32_t(b[1]) << 8 | uint32_t(b[2]) << 16 | uint32_t(b[3]) << 24 : 0;
+}
+}
+
+// Written to a temporary file and renamed, so a reset mid-write leaves either
+// mark; the larger of the two is used, never a smaller one.
+uint32_t loadMsgIdLimit() {
+  const uint32_t a = readMsgId(kMsgIdPath), b = readMsgId(kMsgIdTmp);
+  return a > b ? a : b;
+}
+
+bool saveMsgIdLimit(uint32_t limit) {
+  const uint8_t b[4] = {static_cast<uint8_t>(limit), static_cast<uint8_t>(limit >> 8),
+                        static_cast<uint8_t>(limit >> 16), static_cast<uint8_t>(limit >> 24)};
+  InternalFS.remove(kMsgIdTmp);
+  Adafruit_LittleFS_Namespace::File f(InternalFS);
+  if (!f.open(kMsgIdTmp, Adafruit_LittleFS_Namespace::FILE_O_WRITE)) return false;
+  bool ok = f.write(b, sizeof b) == sizeof b;
+  f.close();
+  if (!ok) return false;
+  InternalFS.remove(kMsgIdPath);
+  return InternalFS.rename(kMsgIdTmp, kMsgIdPath);
 }
 
 bool blePinValid(const char* pin) {
