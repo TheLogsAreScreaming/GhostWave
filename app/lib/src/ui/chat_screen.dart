@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' show min;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -454,6 +455,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with ThreadJumper, Widg
                             state: item.state,
                             held: item.held,
                             awaitingKey: item.awaitingKey,
+                            // as strong as the weakest part's receipt
+                            proof: item.parts.values.map((p) => p.proof).fold(2, min),
                             replayed: item.replayed,
                             error: item.error,
                             rssiDbm: item.rssiDbm,
