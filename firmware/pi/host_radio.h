@@ -13,7 +13,8 @@
 class HostRadio : public gw::RadioPort {
  public:
   // Fills `buf` with one received frame; returns its length, or 0 if none.
-  virtual size_t receive(uint8_t* buf, size_t cap, float& rssiDbm) = 0;
+  // `snrDb` gets the frame's SNR, or stays NaN when the radio gives none.
+  virtual size_t receive(uint8_t* buf, size_t cap, float& rssiDbm, float& snrDb) = 0;
   // Our current fix (the virtual radio stamps it on every frame).
   virtual void setPosition(const gw::Position& p) { (void)p; }
   // Extra line for the `stats` command.

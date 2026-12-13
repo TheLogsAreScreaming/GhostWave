@@ -4009,6 +4009,9 @@ class LinkPingResult extends $pb.GeneratedMessage {
 /// relays from the target in order, then this node. Each *_rssi_dbm entry is
 /// how strongly that node heard the frame it received, measured on its radio.
 /// The two ways can differ, and so can two traces.
+/// 1.20: *_snr_qdb is each node's SNR for that frame in quarter-dB, -128 where
+/// its radio gave none (or it runs older firmware). Both lists are empty when
+/// no hop reported an SNR; otherwise each is as long as its *_nodes.
 class TraceResult extends $pb.GeneratedMessage {
   factory TraceResult({
     $core.int? nodeId,
@@ -4017,6 +4020,8 @@ class TraceResult extends $pb.GeneratedMessage {
     $core.Iterable<$core.int>? forwardRssiDbm,
     $core.Iterable<$core.int>? backNodes,
     $core.Iterable<$core.int>? backRssiDbm,
+    $core.Iterable<$core.int>? forwardSnrQdb,
+    $core.Iterable<$core.int>? backSnrQdb,
   }) {
     final result = TraceResult._();
     if (nodeId != null) result.nodeId = nodeId;
@@ -4025,6 +4030,8 @@ class TraceResult extends $pb.GeneratedMessage {
     if (forwardRssiDbm != null) result.forwardRssiDbm.addAll(forwardRssiDbm);
     if (backNodes != null) result.backNodes.addAll(backNodes);
     if (backRssiDbm != null) result.backRssiDbm.addAll(backRssiDbm);
+    if (forwardSnrQdb != null) result.forwardSnrQdb.addAll(forwardSnrQdb);
+    if (backSnrQdb != null) result.backSnrQdb.addAll(backSnrQdb);
     return result;
   }
 
@@ -4050,6 +4057,9 @@ class TraceResult extends $pb.GeneratedMessage {
         4, _omitFieldNames ? '' : 'forwardRssiDbm', $pb.PbFieldType.KS3)
     ..p<$core.int>(5, _omitFieldNames ? '' : 'backNodes', $pb.PbFieldType.KF3)
     ..p<$core.int>(6, _omitFieldNames ? '' : 'backRssiDbm', $pb.PbFieldType.KS3)
+    ..p<$core.int>(
+        7, _omitFieldNames ? '' : 'forwardSnrQdb', $pb.PbFieldType.KS3)
+    ..p<$core.int>(8, _omitFieldNames ? '' : 'backSnrQdb', $pb.PbFieldType.KS3)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -4103,6 +4113,12 @@ class TraceResult extends $pb.GeneratedMessage {
 
   @$pb.TagNumber(6)
   $pb.PbList<$core.int> get backRssiDbm => $_getList(5);
+
+  @$pb.TagNumber(7)
+  $pb.PbList<$core.int> get forwardSnrQdb => $_getList(6);
+
+  @$pb.TagNumber(8)
+  $pb.PbList<$core.int> get backSnrQdb => $_getList(7);
 }
 
 /// 1.12: a node's own readings, as its beacon carried them (DESIGN §4.4).

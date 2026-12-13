@@ -7,6 +7,7 @@
 #pragma once
 
 #include <array>
+#include <cmath>
 #include <functional>
 #include <map>
 #include <memory>
@@ -66,6 +67,7 @@ constexpr size_t kSosTextMax = 60;
 struct TraceHop {
   uint32_t node = 0;
   int rssiDbm = 0;
+  int snrQdb = -128;   // SNR in quarter-dB; -128 (diag::kSnrUnknown): not reported
 };
 
 // The result of a multi-hop traceroute (docs/TRACEROUTE.md). answered false:
@@ -192,6 +194,10 @@ struct Config {
   // that carry no MAC, as older nodes send them. Off: they count as delivered
   // with kProofNone, except from a peer that has already sent a valid MAC.
   bool requireAckMac = false;
+  // Send traceroute probes in the version 1 format (RSSI only), as firmware
+  // before protocol 1.20 does: its targets cannot read version 2. Answers and
+  // relays always keep the version of the frame they received.
+  bool traceV1 = false;
   uint64_t sosTtlMs = 24ull * 3600 * 1000;
   uint32_t sosRepeatMs = 5 * 60 * 1000;
   uint32_t sosMinGapMs = 60 * 1000;  // originate at most 1 SOS per this
@@ -328,7 +334,12 @@ class Router {
   // True if we hold an SOS from `src`; fills its seq.
   bool hasSos(uint32_t src, uint16_t* seq = nullptr) const;
 
-  void onReceive(const uint8_t* buf, size_t len, float rssiDbm, uint64_t nowMs);
+  void onReceive(const uint8_t* buf, size_t len, float rssiDbm, uint64_t nowMs) {
+    onReceive(buf, len, rssiDbm, NAN, nowMs);
+  }
+  // snrDb: the radio's SNR for this frame, NaN when it has none. Used for
+  // traceroute readings (docs/TRACEROUTE.md).
+  void onReceive(const uint8_t* buf, size_t len, float rssiDbm, float snrDb, uint64_t nowMs);
   void tick(uint64_t nowMs);
 
   // Link ping (one hop, both directions): asks neighbor `node` how strongly it
@@ -560,6 +571,7 @@ class Router {
   void sendDiag(uint32_t to, const uint8_t* payload, size_t n, uint64_t now);
   bool inRx_ = false, heardAny_ = false;
   int rxDbm_ = 0, lastDbm_ = 0;
+  int8_t rxSnrQ_ = -128;   // SNR of the frame being handled, quarter-dB (diag::kSnrUnknown: none)
   uint8_t rxHopsLeft_ = 0;   // hop counter of the frame being handled (see rxRelays)
   bool lastSendHeld_ = false;
   uint64_t lastMs_ = 0;

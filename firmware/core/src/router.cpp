@@ -468,7 +468,7 @@ uint32_t Router::send(uint32_t dst, const std::vector<uint8_t>& payload, uint64_
   return p.msgId;
 }
 
-void Router::onReceive(const uint8_t* buf, size_t len, float rssi, uint64_t now) {
+void Router::onReceive(const uint8_t* buf, size_t len, float rssi, float snrDb, uint64_t now) {
   heardAirMs_ += airtimeMs(cfg_.phy, len);
   Packet p;
   if (!decode(buf, len, p)) {
@@ -479,6 +479,7 @@ void Router::onReceive(const uint8_t* buf, size_t len, float rssi, uint64_t now)
   if (p.prevHop == me16() && p.src == cfg_.nodeId && p.type == PType::Beacon) return;
   rxDbm_ = static_cast<int>(rssi < -200.f ? -200.f : rssi > 50.f ? 50.f : rssi + (rssi < 0 ? -0.5f : 0.5f));
   lastDbm_ = rxDbm_, lastMs_ = now, heardAny_ = true;
+  rxSnrQ_ = diag::snrQuarterDb(snrDb);
   rxHopsLeft_ = p.hopsLeft;
   struct InRx {
     bool& f;
@@ -2153,6 +2154,7 @@ Router::TraceStart Router::traceroute(uint32_t node, uint8_t maxHops, uint64_t n
   if (traceOn_) return TraceStart::Busy;
   if (traceEver_ && now - lastTraceMs_ < kTraceGapMs) return TraceStart::TooSoon;
   diag::Trace t;
+  t.version = cfg_.traceV1 ? diag::kTraceV1 : diag::kTraceV2;
   t.kind = diag::Kind::Trace;
   t.token = rng_.next() | 1u;
   t.origin = cfg_.nodeId;
@@ -2225,11 +2227,12 @@ void Router::onTraceFrame(const Packet& p, uint64_t now) {
     return;
   }
   seen_[k].t = now;
-  const diag::TraceHop mine{cfg_.nodeId, diag::clampDbm(rxDbm_)};
+  const diag::TraceHop mine{cfg_.nodeId, diag::clampDbm(rxDbm_), t.version == diag::kTraceV2 ? rxSnrQ_ : diag::kSnrUnknown};
   if (out && t.target == cfg_.nodeId) {
     if (t.forward.size() >= diag::kMaxTraceHops) return;
     if (traceAnswered_ && now - lastTraceAnswerMs_ < kTraceAnswerGapMs) return;   // no amplification
     diag::Trace back;
+    back.version = t.version;   // answer in the probe's format: its origin may be older
     back.kind = diag::Kind::TraceBack;
     back.token = t.token;
     back.origin = t.origin;
@@ -2243,7 +2246,7 @@ void Router::onTraceFrame(const Packet& p, uint64_t now) {
     r.dst = t.origin;
     r.msgId = rng_.next() | 1u;
     // The way back may be a little longer than the way out.
-    r.hopsLeft = static_cast<uint8_t>(std::min<size_t>(diag::kMaxTraceBack, t.forward.size() + 2));
+    r.hopsLeft = static_cast<uint8_t>(std::min<size_t>(diag::maxTraceBack(t.version), t.forward.size() + 2));
     r.prevHop = me16();
     uint8_t b[kMaxFrame];
     const size_t n = diag::encodeTrace(back, b, sizeof b);
@@ -2262,16 +2265,16 @@ void Router::onTraceFrame(const Packet& p, uint64_t now) {
     TraceResult res;
     res.target = t.target;
     res.answered = true;
-    for (const auto& h : t.forward) res.forward.push_back({h.node, h.rssiDbm});
-    for (const auto& h : t.back) res.back.push_back({h.node, h.rssiDbm});
-    res.back.push_back({cfg_.nodeId, mine.rssiDbm});
+    for (const auto& h : t.forward) res.forward.push_back({h.node, h.rssiDbm, h.snrQdb});
+    for (const auto& h : t.back) res.back.push_back({h.node, h.rssiDbm, h.snrQdb});
+    res.back.push_back({cfg_.nodeId, mine.rssiDbm, mine.snrQdb});
     app_.onTrace(res);
     return;
   }
   if (t.origin == cfg_.nodeId || t.target == cfg_.nodeId) return;   // our own frame, relayed back to us
   if (p.hopsLeft == 0) return;
   // Leave room: a probe for the target's own record, an answer within its cap.
-  if (out ? t.forward.size() + 1 >= diag::kMaxTraceHops : t.back.size() >= diag::kMaxTraceBack) return;
+  if (out ? t.forward.size() + 1 >= diag::kMaxTraceHops : t.back.size() >= diag::maxTraceBack(t.version)) return;
   for (const auto& h : out ? t.forward : t.back)
     if (h.node == cfg_.nodeId) return;   // a loop
   if (!traceRelayAllowed(now)) return;

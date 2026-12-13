@@ -146,6 +146,9 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     ref.listen(mapFocusProvider, (_, f) {
       if (f != null) setState(() => _tab = _mapTab);
     });
+    ref.listen(mapTraceProvider, (_, t) {
+      if (t != null) setState(() => _tab = _mapTab);
+    });
     // the shell shows only badges and the transmit banner: rebuild for those
     ref.watch(meshProvider.select((m) => (m.unread, m.channelUnread, m.alerts, m.ownSos, m.txOff)));
     final mesh = ref.read(meshProvider);

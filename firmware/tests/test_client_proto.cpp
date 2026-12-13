@@ -52,6 +52,7 @@ static bool sameFrom(const FromRadio& a, const FromRadio& b) {
          a.channel == b.channel && a.psk == b.psk && a.nonce == b.nonce && a.rssiDbm == b.rssiDbm &&
          a.answered == b.answered && a.reverseDbm == b.reverseDbm && a.fwdNodes == b.fwdNodes &&
          a.fwdRssi == b.fwdRssi && a.backNodes == b.backNodes && a.backRssi == b.backRssi &&
+         a.fwdSnr == b.fwdSnr && a.backSnr == b.backSnr &&
          a.settings == b.settings &&
          a.batteryMv == b.batteryMv && a.uptimeS == b.uptimeS && a.ageS == b.ageS && a.relays == b.relays &&
          a.proof == b.proof;
@@ -203,6 +204,7 @@ static std::vector<FromRadio> sampleFrom() {
   m = {}, m.kind = FromKind::TraceResult, m.nodeId = 0xCAFE0003, m.answered = true;   // 1.10
   m.fwdNodes = {0xCAFE0001, 0xCAFE0003}, m.fwdRssi = {-128, 5};
   m.backNodes = {0xCAFE0001, 1}, m.backRssi = {-64, -1};
+  m.fwdSnr = {-128, 47}, m.backSnr = {-80, 0};
   v.push_back(m);
   m = {}, m.kind = FromKind::TraceResult, m.nodeId = 3;   // unanswered: empty
   v.push_back(m);
@@ -350,6 +352,7 @@ static void testGolden() {
   for (int i = 0; i < 8; ++i) {
     tr.fwdNodes.push_back(0xFFFFFFF0u + i), tr.fwdRssi.push_back(-128);
     tr.backNodes.push_back(0xFFFFFF00u + i), tr.backRssi.push_back(-128);
+    tr.fwdSnr.push_back(-128), tr.backSnr.push_back(-128);
   }
   fr.clear();
   CHECK(frameFrom(tr, fr));

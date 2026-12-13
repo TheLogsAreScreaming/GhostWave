@@ -451,6 +451,13 @@ void Handler::onTrace(const gw::TraceResult& r) {
   m.answered = r.answered;
   for (const auto& h : r.forward) m.fwdNodes.push_back(h.node), m.fwdRssi.push_back(h.rssiDbm);
   for (const auto& h : r.back) m.backNodes.push_back(h.node), m.backRssi.push_back(h.rssiDbm);
+  bool anySnr = false;
+  for (const auto* v : {&r.forward, &r.back})
+    for (const auto& h : *v) anySnr |= h.snrQdb != kTraceSnrUnknown;
+  if (anySnr) {   // otherwise both stay empty: the frame is as before 1.20
+    for (const auto& h : r.forward) m.fwdSnr.push_back(h.snrQdb);
+    for (const auto& h : r.back) m.backSnr.push_back(h.snrQdb);
+  }
   event(m, false);   // a stale result is useless: not held for a later app
 }
 

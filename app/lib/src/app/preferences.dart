@@ -6,6 +6,7 @@ import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../data/path_trace.dart';
 import '../link/geo.dart';
 import '../map/offline_maps.dart';
 import 'providers.dart';
@@ -253,6 +254,22 @@ class MapFocusNotifier extends Notifier<MapFocus?> {
 
 /// The latest map focus request.
 final mapFocusProvider = NotifierProvider<MapFocusNotifier, MapFocus?>(MapFocusNotifier.new);
+
+/// A traceroute for the Map tab to draw, hop by hop (and the shell to switch
+/// to the map); null: none.
+class MapTraceNotifier extends Notifier<PathTrace?> {
+  @override
+  PathTrace? build() => null;
+
+  /// Draws [t].
+  void show(PathTrace t) => state = t;
+
+  /// Stops drawing it.
+  void clear() => state = null;
+}
+
+/// The traceroute the map draws.
+final mapTraceProvider = NotifierProvider<MapTraceNotifier, PathTrace?>(MapTraceNotifier.new);
 
 /// A conversation that can be open beside the chat list.
 sealed class OpenChat {

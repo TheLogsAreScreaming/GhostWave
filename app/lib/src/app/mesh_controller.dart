@@ -57,6 +57,7 @@ class MeshState {
     this.historyProblem = HistoryProblem.none,
     this.txOff = false,
     this.telemetry = const {},
+    this.traces = const [],
   });
 
   /// The node this history belongs to (null before the first connect).
@@ -103,6 +104,9 @@ class MeshState {
 
   /// Signal changes of heard nodes, oldest first (the timeline's Signal entries).
   final List<SignalShift> signalLog;
+
+  /// Traceroutes run from this radio, oldest first (at most [kTraceHistoryMax]).
+  final List<PathTrace> traces;
 
   /// Waypoints, ours and others' (see waypoint_actions.dart).
   final WaypointBook waypoints;
@@ -152,6 +156,7 @@ class MeshState {
     WaypointBook? waypoints,
     bool? txOff,
     Map<int, NodeTelemetry>? telemetry,
+    List<PathTrace>? traces,
     HistoryProblem? historyProblem,
   }) => MeshState(
     nodeId: nodeId ?? this.nodeId,
@@ -173,6 +178,7 @@ class MeshState {
     historyProblem: historyProblem ?? this.historyProblem,
     txOff: txOff ?? this.txOff,
     telemetry: telemetry ?? this.telemetry,
+    traces: traces ?? this.traces,
   );
 }
 
@@ -279,6 +285,7 @@ class MeshController extends Notifier<MeshState> {
             signalLog: saved.signalLog,
             waypoints: saved.waypoints,
             telemetry: saved.telemetry,
+            traces: saved.traces,
             historyProblem: saved.problem,
           );
     return true;
@@ -954,6 +961,9 @@ class MeshController extends Notifier<MeshState> {
     );
   }
 
+  /// A hop's SNR when its radio gave none (TraceResult, protocol 1.20).
+  static const kTraceSnrUnknown = -128;
+
   final Map<int, Completer<PathTrace>> _traceWaits = {};
 
   /// Whether the connected node can trace a path through relays (protocol 1.10).
@@ -985,7 +995,9 @@ class MeshController extends Notifier<MeshState> {
       const Duration(seconds: 55),
       onTimeout: () {
         _traceWaits.remove(node);
-        return PathTrace.unanswered(target: node, at: _now());
+        final t = PathTrace.unanswered(target: node, at: _now());
+        _recordTrace(t);
+        return t;
       },
     );
   }
@@ -994,22 +1006,40 @@ class MeshController extends Notifier<MeshState> {
     final waiting = _traceWaits.remove(r.nodeId);
     if (waiting == null || waiting.isCompleted) return;
     final at = _now();
-    if (!r.answered) {
-      waiting.complete(PathTrace.unanswered(target: r.nodeId, at: at));
-      return;
-    }
-    List<TraceStep> steps(List<int> nodes, List<int> rssi) => [
-      for (var i = 0; i < nodes.length && i < rssi.length; i++) TraceStep(node: nodes[i], rssiDbm: rssi[i]),
+    // 1.20: an SNR per hop, -128 where that radio gave none; lists of another
+    // length (or none, from older nodes) carry no SNR at all
+    List<TraceStep> steps(List<int> nodes, List<int> rssi, List<int> snr) => [
+      for (var i = 0; i < nodes.length && i < rssi.length; i++)
+        TraceStep(
+          node: nodes[i],
+          rssiDbm: rssi[i],
+          snrQdb: snr.length == nodes.length && snr[i] != kTraceSnrUnknown ? snr[i] : null,
+        ),
     ];
-    waiting.complete(
-      PathTrace(
-        target: r.nodeId,
-        answered: true,
-        at: at,
-        out: steps(r.forwardNodes, r.forwardRssiDbm),
-        back: steps(r.backNodes, r.backRssiDbm),
-      ),
-    );
+    final t = r.answered
+        ? PathTrace(
+            target: r.nodeId,
+            answered: true,
+            at: at,
+            out: steps(r.forwardNodes, r.forwardRssiDbm, r.forwardSnrQdb),
+            back: steps(r.backNodes, r.backRssiDbm, r.backSnrQdb),
+          )
+        : PathTrace.unanswered(target: r.nodeId, at: at);
+    _recordTrace(t);
+    waiting.complete(t);
+  }
+
+  void _recordTrace(PathTrace t) {
+    if (!ref.mounted || state.nodeId == null) return;
+    state = state.copyWith(traces: recordTrace(state.traces, t));
+    _save();
+  }
+
+  /// Forgets the saved traceroutes of this radio.
+  void clearTraces() {
+    if (state.traces.isEmpty) return;
+    state = state.copyWith(traces: const []);
+    _save();
   }
 
   /// Whether the connected node's transmitter can be switched from the app
@@ -1696,6 +1726,7 @@ class MeshController extends Notifier<MeshState> {
       signalLog: _snap.signalLog,
       waypoints: _snap.waypoints,
       telemetry: _snap.telemetry,
+      traces: _snap.traces,
     );
     // a failed write (disk full, app dir gone) must not crash the app; the
     // next change tries again, and the user hears about it if it keeps failing

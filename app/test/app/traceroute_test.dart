@@ -7,11 +7,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ghostwave_app/src/app/mesh_controller.dart';
+import 'package:ghostwave_app/src/app/preferences.dart';
 import 'package:ghostwave_app/src/app/providers.dart';
 import 'package:ghostwave_app/src/data/mesh_store.dart';
 import 'package:ghostwave_app/src/data/path_trace.dart';
 import 'package:ghostwave_app/src/gen/ghostwave.pb.dart' as pb;
+import 'package:ghostwave_app/src/link/geo.dart';
 import 'package:ghostwave_app/src/link/session.dart';
+import 'package:ghostwave_app/src/ui/map_screen.dart' show traceMapNote;
 import 'package:ghostwave_app/src/ui/theme.dart';
 import 'package:ghostwave_app/src/ui/trace_route.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -50,6 +53,9 @@ FakeNode traceNode({int minor = 10, bool answer = true}) {
                   forwardRssiDbm: [-101, -118],
                   backNodes: [relayB, node.nodeId],
                   backRssiDbm: [-96, -104],
+                  // 1.20: quarter-dB; -128 = that radio gave none
+                  forwardSnrQdb: minor >= 20 ? [-32, -128] : null,
+                  backSnrQdb: minor >= 20 ? [26, 0] : null,
                 )
               : pb.TraceResult(nodeId: r.traceroute.nodeId),
         ),
@@ -111,6 +117,85 @@ void main() {
     ]);
   });
 
+  test('1.20: the SNR of every hop that reported one, none made up', () async {
+    final node = traceNode(minor: 20);
+    c.read(nodeLinkProvider).connect(node);
+    await settle();
+    final t = await c.read(meshProvider.notifier).traceroute(ridge);
+    expect(t.out, const [
+      TraceStep(node: relayA, rssiDbm: -101, snrQdb: -32),
+      TraceStep(node: ridge, rssiDbm: -118), // -128: that radio gave none
+    ]);
+    expect(t.back.map((s) => s.snrDb), [6.5, 0.0]);
+    expect(traceHopLines(t.out, 0, nameOf), [
+      'You → Pass: heard at -101 dBm, good, SNR -8 dB',
+      'Pass → Ridge: heard at -118 dBm, weak',
+    ]);
+    expect(traceHopLines(t.back, ridge, nameOf).first, 'Ridge → Saddle: heard at -96 dBm, good, SNR 6.5 dB');
+  });
+
+  test('an older node sends no SNR: every hop has none', () async {
+    c.read(nodeLinkProvider).connect(traceNode());
+    await settle();
+    final t = await c.read(meshProvider.notifier).traceroute(ridge);
+    expect([...t.out, ...t.back].map((s) => s.snrQdb), everyElement(isNull));
+  });
+
+  test('traces are kept per radio, saved, capped, and can be cleared', () async {
+    final node = traceNode(minor: 20);
+    c.read(nodeLinkProvider).connect(node);
+    await settle();
+    final ctl = c.read(meshProvider.notifier);
+    final t = await ctl.traceroute(ridge);
+    expect(c.read(meshProvider).traces, [same(t)]);
+    await Future<void>.delayed(const Duration(milliseconds: 600)); // the save is debounced
+    final store = c.read(meshStoreProvider)!;
+    await store.idle;
+    final saved = await MeshStore(dir, testHistoryKeys).load(node.nodeId);
+    expect(saved.traces.single.out, t.out);
+    expect(saved.traces.single.target, ridge);
+    var many = <PathTrace>[];
+    for (var i = 0; i < kTraceHistoryMax + 5; i++) {
+      many = recordTrace(many, PathTrace.unanswered(target: i, at: DateTime.utc(2026)));
+    }
+    expect([many.length, many.first.target, many.last.target], [kTraceHistoryMax, 5, kTraceHistoryMax + 4]);
+    ctl.clearTraces();
+    expect(c.read(meshProvider).traces, isEmpty);
+  });
+
+  test('legs for the map: positions where known, the rest listed but not drawn', () {
+    final t = PathTrace(
+      target: ridge,
+      answered: true,
+      at: DateTime.utc(2026),
+      out: const [
+        TraceStep(node: relayA, rssiDbm: -101),
+        TraceStep(node: ridge, rssiDbm: -118),
+      ],
+      back: const [
+        TraceStep(node: relayB, rssiDbm: -96),
+        TraceStep(node: 7, rssiDbm: -104),
+      ],
+    );
+    final pos = {
+      7: const LatLon(46.0, -114.0),
+      relayA: const LatLon(46.01, -114.0),
+      ridge: const LatLon(46.02, -114.0),
+    };
+    final legs = traceLegs(t, 7, (id) => pos[id]);
+    expect(legs.map((l) => (l.from, l.step.node, l.back)), [
+      (7, relayA, false),
+      (relayA, ridge, false),
+      (ridge, relayB, true),
+      (relayB, 7, true),
+    ]);
+    expect(legs.map((l) => l.drawable), [true, true, false, false]); // relayB has no position
+    expect(traceMapNote(4, 2), 'Solid: the way out. Dashed: the way back. 2 hops are not drawn: no known position.');
+    expect(traceMapNote(4, 4), 'Solid: the way out. Dashed: the way back.');
+    expect(traceMapNote(0, 0), contains('path is unknown'));
+    expect(traceLegs(PathTrace.unanswered(target: ridge, at: DateTime.utc(2026)), 7, (id) => pos[id]), isEmpty);
+  });
+
   test('no answer: says so, with no hops and no readings', () async {
     c.read(nodeLinkProvider).connect(traceNode(answer: false));
     await settle();
@@ -159,6 +244,12 @@ void main() {
     expect(PathTrace.fromJson({...t.toJson(), 'out': 'x'}), isNull);
     final none = PathTrace.fromJson(PathTrace.unanswered(target: ridge, at: t.at).toJson())!;
     expect([none.answered, none.out], [false, isEmpty]);
+    // 1.20: the SNR is saved when known; traces saved before it read as none
+    const withSnr = TraceStep(node: relayA, rssiDbm: -101, snrQdb: -32);
+    expect(withSnr.toJson(), {'node': relayA, 'rssi': -101, 'snr': -32});
+    expect(TraceStep.fromJson(withSnr.toJson()), withSnr);
+    expect(TraceStep.fromJson({'node': relayA, 'rssi': -101})!.snrQdb, isNull);
+    expect(TraceStep.fromJson({'node': relayA, 'rssi': -101, 'snr': 'x'}), isNull);
   });
 
   Future<void> pumpScreen(WidgetTester tester) async {
@@ -200,5 +291,24 @@ void main() {
     expect(find.text('Back'), findsOneWidget);
     expect(find.textContaining('heard at -118 dBm, weak'), findsOneWidget);
     expect(find.textContaining('came back a different way'), findsOneWidget);
+    expect(find.textContaining('No SNR readings'), findsOneWidget); // a 1.10 radio
+    await tester.tap(find.text('Show on map'));
+    await tester.pumpAndSettle();
+    expect(c.read(mapTraceProvider)?.target, ridge);
+  });
+
+  testWidgets('the screen: SNR per hop, and earlier traces listed', (tester) async {
+    await tester.runAsync(() async {
+      c.read(nodeLinkProvider).connect(traceNode(minor: 20));
+      await settle();
+      await c.read(meshProvider.notifier).traceroute(ridge); // an earlier one
+    });
+    await pumpScreen(tester);
+    expect(find.text('Earlier traces'), findsOneWidget);
+    expect(find.textContaining('2 hops each way, weakest'), findsOneWidget);
+    await tester.tap(find.textContaining('2 hops each way, weakest'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('heard at -101 dBm, good, SNR -8 dB'), findsOneWidget);
+    expect(find.textContaining('No SNR readings'), findsNothing);
   });
 }

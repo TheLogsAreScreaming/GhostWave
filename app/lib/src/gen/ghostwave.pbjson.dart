@@ -1335,6 +1335,8 @@ const TraceResult$json = {
     {'1': 'forward_rssi_dbm', '3': 4, '4': 3, '5': 17, '10': 'forwardRssiDbm'},
     {'1': 'back_nodes', '3': 5, '4': 3, '5': 7, '10': 'backNodes'},
     {'1': 'back_rssi_dbm', '3': 6, '4': 3, '5': 17, '10': 'backRssiDbm'},
+    {'1': 'forward_snr_qdb', '3': 7, '4': 3, '5': 17, '10': 'forwardSnrQdb'},
+    {'1': 'back_snr_qdb', '3': 8, '4': 3, '5': 17, '10': 'backSnrQdb'},
   ],
 };
 
@@ -1343,7 +1345,9 @@ final $typed_data.Uint8List traceResultDescriptor = $convert.base64Decode(
     'CgtUcmFjZVJlc3VsdBIXCgdub2RlX2lkGAEgASgHUgZub2RlSWQSGgoIYW5zd2VyZWQYAiABKA'
     'hSCGFuc3dlcmVkEiMKDWZvcndhcmRfbm9kZXMYAyADKAdSDGZvcndhcmROb2RlcxIoChBmb3J3'
     'YXJkX3Jzc2lfZGJtGAQgAygRUg5mb3J3YXJkUnNzaURibRIdCgpiYWNrX25vZGVzGAUgAygHUg'
-    'liYWNrTm9kZXMSIgoNYmFja19yc3NpX2RibRgGIAMoEVILYmFja1Jzc2lEYm0=');
+    'liYWNrTm9kZXMSIgoNYmFja19yc3NpX2RibRgGIAMoEVILYmFja1Jzc2lEYm0SJgoPZm9yd2Fy'
+    'ZF9zbnJfcWRiGAcgAygRUg1mb3J3YXJkU25yUWRiEiAKDGJhY2tfc25yX3FkYhgIIAMoEVIKYm'
+    'Fja1NuclFkYg==');
 
 @$core.Deprecated('Use nodeTelemetryDescriptor instead')
 const NodeTelemetry$json = {

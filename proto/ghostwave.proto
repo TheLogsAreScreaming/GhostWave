@@ -383,6 +383,9 @@ message LinkPingResult {
 // relays from the target in order, then this node. Each *_rssi_dbm entry is
 // how strongly that node heard the frame it received, measured on its radio.
 // The two ways can differ, and so can two traces.
+// 1.20: *_snr_qdb is each node's SNR for that frame in quarter-dB, -128 where
+// its radio gave none (or it runs older firmware). Both lists are empty when
+// no hop reported an SNR; otherwise each is as long as its *_nodes.
 message TraceResult {
   fixed32 node_id = 1;
   bool answered = 2;
@@ -390,6 +393,8 @@ message TraceResult {
   repeated sint32 forward_rssi_dbm = 4;
   repeated fixed32 back_nodes = 5;
   repeated sint32 back_rssi_dbm = 6;
+  repeated sint32 forward_snr_qdb = 7;
+  repeated sint32 back_snr_qdb = 8;
 }
 
 // 1.12: a node's own readings, as its beacon carried them (DESIGN §4.4).

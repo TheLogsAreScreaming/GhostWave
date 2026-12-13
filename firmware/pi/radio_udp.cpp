@@ -70,9 +70,9 @@ class UdpRadio : public HostRadio {
     return true;
   }
 
-  size_t receive(uint8_t* buf, size_t cap, float& rssiDbm) override {
+  size_t receive(uint8_t* buf, size_t cap, float& rssiDbm, float& snrDb) override {
     drain();
-    return chan_.receive(buf, cap, rssiDbm, nowMs());
+    return chan_.receive(buf, cap, rssiDbm, snrDb, nowMs());
   }
 
   void setPosition(const gw::Position& p) override { pos_ = p; }

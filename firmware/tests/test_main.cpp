@@ -342,6 +342,7 @@ struct Medium {
   bool requireBeaconMac = false;
   bool allowPlaintextDm = true;   // most routing tests send without keys; see testNoPlaintextDm
   uint16_t chanRelayLimit = Config{}.chanRelayPerSourcePerMin;
+  bool snr = false;   // receivers also get an SNR (rssi over a -117 dBm floor)
   std::function<void(Config&)> tweak;   // per-node config changes, before the router is made
   uint64_t now = 0;
   uint32_t txCount = 0;
@@ -393,7 +394,8 @@ struct Medium {
       double d = distanceM(nodes[from]->pos, n->pos);
       if (d > rangeM) continue;
       float rssi = static_cast<float>(-129 + 20 * (1 - d / rangeM));
-      n->router->onReceive(f.data(), f.size(), rssi, now);
+      if (snr) n->router->onReceive(f.data(), f.size(), rssi, rssi + 117.f, now);
+      else n->router->onReceive(f.data(), f.size(), rssi, now);
     }
   }
   uint32_t count(PType t) const {
@@ -1102,6 +1104,72 @@ static void testTraceroute() {
   CHECK(a.app.traces.size() == 3 && a.app.traces.back().answered && a.app.traces.back().forward.size() == 1 &&
         a.app.traces.back().forward[0].node == 901 && a.app.traces.back().back.size() == 1 &&
         a.app.traces.back().back[0].node == 900);
+}
+
+// Traceroute version 2 (protocol 1.20): every hop's SNR, as the radio that
+// received the frame measured it. Version 1 probes from older origins are
+// still relayed and answered in version 1; no SNR is made up for a radio
+// that gave none.
+static void testTraceSnr() {
+  std::printf("router: traceroute SNR per hop (version 2) and version 1 interop\n");
+  {
+    Medium m;
+    m.snr = true;
+    for (int i = 0; i < 4; ++i) m.add(910 + i, 2.0 * i);
+    auto& a = *m.nodes[0];
+    m.run(5000);
+    m.frames.clear();
+    CHECK(a.router->traceroute(913, 0, m.now) == Router::TraceStart::Sent);
+    m.run(20000);
+    CHECK(a.app.traces.size() == 1 && a.app.traces[0].answered);
+    if (a.app.traces.size() == 1) {
+      const TraceResult& r = a.app.traces[0];
+      CHECK(r.forward.size() == 3 && r.back.size() == 3);
+      for (const auto* v : {&r.forward, &r.back})
+        for (const auto& h : *v) CHECK(h.rssiDbm == -125 && h.snrQdb == -32);   // -125 dBm over -117: -8 dB
+    }
+    bool sawV2 = false;
+    for (const auto& f : m.frames) {
+      Packet p;
+      if (decode(f.data(), f.size(), p) && p.type == PType::Diag && !p.payload.empty() && p.payload[1] >= 4)
+        sawV2 |= p.payload[0] == diag::kTraceV2;
+    }
+    CHECK(sawV2);
+  }
+  {   // an older origin: version 1 out, version 1 back, SNR unknown throughout
+    Medium m;
+    m.snr = true;
+    m.tweak = [](Config& c) { if (c.nodeId == 920) c.traceV1 = true; };
+    for (int i = 0; i < 4; ++i) m.add(920 + i, 2.0 * i);
+    auto& a = *m.nodes[0];
+    m.run(5000);
+    m.frames.clear();
+    CHECK(a.router->traceroute(923, 0, m.now) == Router::TraceStart::Sent);
+    m.run(20000);
+    CHECK(a.app.traces.size() == 1 && a.app.traces[0].answered);
+    if (a.app.traces.size() == 1) {
+      const TraceResult& r = a.app.traces[0];
+      CHECK(r.forward.size() == 3 && r.back.size() == 3);
+      for (const auto* v : {&r.forward, &r.back})
+        for (const auto& h : *v) CHECK(h.rssiDbm == -125 && h.snrQdb == diag::kSnrUnknown);
+    }
+    for (const auto& f : m.frames) {
+      Packet p;
+      if (decode(f.data(), f.size(), p) && p.type == PType::Diag && !p.payload.empty() && p.payload[1] >= 4)
+        CHECK(p.payload[0] == diag::kTraceV1);
+    }
+  }
+  {   // version 2 over radios that give no SNR: unknown, not zero
+    Medium m;
+    for (int i = 0; i < 3; ++i) m.add(930 + i, 2.0 * i);
+    auto& a = *m.nodes[0];
+    m.run(5000);
+    CHECK(a.router->traceroute(932, 0, m.now) == Router::TraceStart::Sent);
+    m.run(20000);
+    CHECK(a.app.traces.size() == 1 && a.app.traces[0].answered);
+    if (a.app.traces.size() == 1)
+      for (const auto& h : a.app.traces[0].forward) CHECK(h.snrQdb == diag::kSnrUnknown);
+  }
 }
 
 // A relay passes on at most kTraceRelayMax trace frames a minute.
@@ -2960,40 +3028,41 @@ static void testVirtualChannel() {
   const uint8_t f[20] = {1, 2, 3};
   const uint32_t at = airtimeMs(phy, sizeof f);
   uint8_t out[kMaxFrame];
-  float rssi = 0;
+  float rssi = 0, snr = 0;
   {   // 1.5 km: 24 + 2 - 31.7 - 35*log10(1500) = -116.9 dBm, decoded after its airtime
     VirtualChannel c(phy, flat, 1);
     float p = c.onAir(f, sizeof f, kmNorth(0), 24, kmNorth(1.5), 1000);
     CHECK(std::fabs(p - (26 - pathLossDb(m, distanceM(kmNorth(0), kmNorth(1.5))))) < 0.01);
     CHECK(c.busy(1000) && c.busy(1000 + at - 1) && !c.busy(1000 + at));
-    CHECK(c.receive(out, sizeof out, rssi, 1000 + at - 1) == 0);
-    CHECK(c.receive(out, sizeof out, rssi, 1000 + at) == sizeof f);
+    CHECK(c.receive(out, sizeof out, rssi, snr, 1000 + at - 1) == 0);
+    CHECK(c.receive(out, sizeof out, rssi, snr, 1000 + at) == sizeof f);
     CHECK(out[2] == 3 && rssi == p && c.stats().decoded == 1);
-    CHECK(c.receive(out, sizeof out, rssi, 1000 + at) == 0);
+    CHECK(std::fabs(snr - (p - flat.noiseDbm)) < 0.01);   // over the noise floor
+    CHECK(c.receive(out, sizeof out, rssi, snr, 1000 + at) == 0);
   }
   {   // 7 km: below the interference floor, ignored entirely
     VirtualChannel c(phy, flat, 1);
     CHECK(c.onAir(f, sizeof f, kmNorth(0), 24, kmNorth(7), 0) < flat.sensitivityDbm);
-    CHECK(!c.busy(1) && c.receive(out, sizeof out, rssi, 10000) == 0);
+    CHECK(!c.busy(1) && c.receive(out, sizeof out, rssi, snr, 10000) == 0);
     CHECK(c.stats().outOfRange == 1);
   }
   {   // 4 km: -134 dBm, interference only; not busy, not decoded
     VirtualChannel c(phy, flat, 1);
     float p = c.onAir(f, sizeof f, kmNorth(0), 24, kmNorth(4), 0);
     CHECK(p < flat.sensitivityDbm && p > flat.interfFloorDbm);
-    CHECK(!c.busy(1) && c.receive(out, sizeof out, rssi, 10000) == 0 && c.stats().weak == 1);
+    CHECK(!c.busy(1) && c.receive(out, sizeof out, rssi, snr, 10000) == 0 && c.stats().weak == 1);
   }
   {   // no position on either side: dropped
     VirtualChannel c(phy, flat, 1);
     c.onAir(f, sizeof f, Position{}, 24, kmNorth(1), 0);
     c.onAir(f, sizeof f, kmNorth(0), 24, Position{}, 0);
-    CHECK(c.stats().noPos == 2 && c.receive(out, sizeof out, rssi, 10000) == 0);
+    CHECK(c.stats().noPos == 2 && c.receive(out, sizeof out, rssi, snr, 10000) == 0);
   }
   {   // overlap within 6 dB: both lost; 0.5 km vs 2 km (> 20 dB apart): the strong one captures
     VirtualChannel c(phy, flat, 1);
     c.onAir(f, sizeof f, kmNorth(1.0), 24, kmNorth(0), 0);
     c.onAir(f, sizeof f, kmNorth(1.1), 24, kmNorth(0), at / 2);
-    CHECK(c.receive(out, sizeof out, rssi, 3 * at) == 0 && c.stats().collided == 2);
+    CHECK(c.receive(out, sizeof out, rssi, snr, 3 * at) == 0 && c.stats().collided == 2);
     VirtualChannel d(phy, flat, 1);
     const uint8_t g[20] = {9};
     d.onAir(f, sizeof f, kmNorth(2.0), 24, kmNorth(0), 0);
@@ -3013,7 +3082,7 @@ static void testVirtualChannel() {
     c.onTransmit(sizeof f, at / 2);
     CHECK(c.busy(at / 2 + at - 1) && !c.busy(at / 2 + at));
     c.onAir(f, sizeof f, kmNorth(1), 24, kmNorth(0), at);
-    CHECK(c.receive(out, sizeof out, rssi, 5 * at) == 0 && c.stats().collided == 2);
+    CHECK(c.receive(out, sizeof out, rssi, snr, 5 * at) == 0 && c.stats().collided == 2);
   }
   {   // fading: about half the frames at the median range get through, more nearer
     auto rate = [&](double km) {
@@ -3022,7 +3091,7 @@ static void testVirtualChannel() {
       for (int i = 0; i < 2000; ++i) {
         uint64_t t = uint64_t(i) * 2 * at;
         c.onAir(f, sizeof f, kmNorth(0), 24, kmNorth(km), t);
-        if (c.receive(out, sizeof out, rssi, t + at)) ++ok;
+        if (c.receive(out, sizeof out, rssi, snr, t + at)) ++ok;
       }
       return ok / 2000.0;
     };
@@ -3096,6 +3165,7 @@ int main() {
   testRxSignal();
   testLinkPing();
   testTraceroute();
+  testTraceSnr();
   testTraceRelayCap();
   testBeaconVelocity();
   testBeaconMac();

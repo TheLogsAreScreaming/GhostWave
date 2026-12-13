@@ -16,6 +16,17 @@ String signalWord(int dbm) => switch (dbm) {
 /// "-97 dBm, good": the number and the word, so it never relies on colour.
 String signalText(int dbm) => '$dbm dBm, ${signalWord(dbm)}';
 
+/// "SNR -8 dB", "SNR 6.5 dB": a radio's signal-to-noise reading. LoRa decodes
+/// below the noise floor, down to about -7.5 dB (SF7) to -20 dB (SF12).
+String snrText(double db) {
+  final r = (db * 2).round() / 2; // half-dB steps; finer is noise
+  return 'SNR ${r == r.roundToDouble() ? r.toStringAsFixed(0) : r.toStringAsFixed(1)} dB';
+}
+
+/// "-125 dBm, weak, SNR -8 dB", or just the RSSI part when no SNR was given.
+String hopSignalText(int dbm, double? snrDb) =>
+    snrDb == null ? signalText(dbm) : '${signalText(dbm)}, ${snrText(snrDb)}';
+
 /// "12 s ago", "4 min ago", "2 h ago", from a count of seconds.
 String secondsAgo(int s) => s < 90
     ? '$s s ago'

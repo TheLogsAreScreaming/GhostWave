@@ -594,6 +594,8 @@ bool encodeFrom(const FromRadio& m, Bytes& out) {
       s.packedSint(4, m.fwdRssi);
       s.packedFx32(5, m.backNodes);
       s.packedSint(6, m.backRssi);
+      s.packedSint(7, m.fwdSnr);
+      s.packedSint(8, m.backSnr);
       break;
     case FromKind::Settings: writeSettings(s, m.settings); break;
     case FromKind::NodeTelemetry:
@@ -762,6 +764,8 @@ bool decodeFrom(const uint8_t* p, size_t n, FromRadio& m) {
             case 4: return ok(x.repSint(m.fwdRssi));
             case 5: return ok(x.repFx32(m.backNodes));
             case 6: return ok(x.repSint(m.backRssi));
+            case 7: return ok(x.repSint(m.fwdSnr));
+            case 8: return ok(x.repSint(m.backSnr));
           }
           return 0;
         case FromKind::Settings: return readSettings(g, x, m.settings);

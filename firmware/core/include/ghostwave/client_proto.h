@@ -38,7 +38,9 @@ constexpr uint8_t kProtocolVersion = 1;
 // 17: TextMessage.relays (how many relays a direct message passed through).
 // 18: Delivered.proof and SosAckReceived.proof (how a receipt was proven).
 // 19: Settings.ble_pin may be empty: a random passkey for each pairing.
-constexpr uint32_t kProtocolMinor = 19;
+// 20: TraceResult.forward_snr_qdb / back_snr_qdb (SNR per hop).
+constexpr uint32_t kProtocolMinor = 20;
+constexpr int32_t kTraceSnrUnknown = -128;   // a hop whose radio reported no SNR
 constexpr size_t kFrameHeader = 4;
 // Whole frame, header included. 180 fits one BLE write at ATT MTU 185 (the
 // smallest a current iPhone negotiates), so a frame is never split there.
@@ -288,9 +290,12 @@ struct FromRadio {
   OptI32 reverseDbm;
   // TraceResult: nodeId (the target), answered, the way out (relays, then the
   // target) and the way back (relays, then this node), each with the signal
-  // that node heard the frame at. Empty when unanswered.
+  // that node heard the frame at. Empty when unanswered. fwdSnr/backSnr
+  // (1.20): each hop's SNR in quarter-dB, kTraceSnrUnknown where that radio
+  // gave none; both empty when no hop reported one.
   std::vector<uint32_t> fwdNodes, backNodes;
   std::vector<int32_t> fwdRssi, backRssi;
+  std::vector<int32_t> fwdSnr, backSnr;
   // NodeTelemetry: nodeId, batteryPct, batteryMv, uptimeS (each absent when
   // the node did not report it), ageS (since the beacon that carried it), rssiDbm
   OptU32 batteryMv, uptimeS;

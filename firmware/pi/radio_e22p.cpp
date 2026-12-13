@@ -28,11 +28,11 @@ class PiRadio : public HostRadio {
     if (st != RADIOLIB_ERR_NONE) std::fprintf(stderr, "tx failed: %d\n", st);
     return st == RADIOLIB_ERR_NONE;
   }
-  size_t receive(uint8_t* buf, size_t cap, float& rssiDbm) override {
+  size_t receive(uint8_t* buf, size_t cap, float& rssiDbm, float& snrDb) override {
     if (!hal_->digitalRead(irqPin_)) return 0;
     size_t len = radio_->getPacketLength();
     bool ok = len > 0 && len <= cap && radio_->readData(buf, len) == RADIOLIB_ERR_NONE;
-    if (ok) rssiDbm = radio_->getRSSI();
+    if (ok) rssiDbm = radio_->getRSSI(), snrDb = radio_->getSNR();
     radio_->startReceive();
     return ok ? len : 0;
   }

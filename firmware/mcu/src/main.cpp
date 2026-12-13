@@ -263,9 +263,16 @@ class SerialApp : public gw::AppPort {
       Serial.printf("trace %08lx: no answer (path unknown)\n", static_cast<unsigned long>(r.target));
     } else {
       Serial.printf("trace %08lx: out", static_cast<unsigned long>(r.target));
-      for (const auto& h : r.forward) Serial.printf(" -> %08lx (%d dBm)", static_cast<unsigned long>(h.node), h.rssiDbm);
+      auto list = [](const std::vector<gw::TraceHop>& v) {
+        for (const auto& h : v) {
+          Serial.printf(" -> %08lx (%d dBm", static_cast<unsigned long>(h.node), h.rssiDbm);
+          if (h.snrQdb != -128) Serial.printf(", SNR %.2f dB", h.snrQdb / 4.0);
+          Serial.print(")");
+        }
+      };
+      list(r.forward);
       Serial.print("\n  back");
-      for (const auto& h : r.back) Serial.printf(" -> %08lx (%d dBm)", static_cast<unsigned long>(h.node), h.rssiDbm);
+      list(r.back);
       Serial.println();
     }
     GW_LINK(onTrace(r));
@@ -1421,10 +1428,10 @@ void gwLoop() {
     gw::mcu::reboot();
   }
   size_t len;
-  float rssi;
-  if (g_radioOk && g_radio.poll(buf, sizeof buf, len, rssi)) {
+  float rssi, snr;
+  if (g_radioOk && g_radio.poll(buf, sizeof buf, len, rssi, snr)) {
     g_lastRssi = rssi;
-    g_router->onReceive(buf, len, rssi, now);
+    g_router->onReceive(buf, len, rssi, snr, now);
   }
   if (g_rt.due(now)) {
     char ping[16];

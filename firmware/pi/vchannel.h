@@ -22,6 +22,9 @@ struct ChannelModel {
   float sensitivityDbm = -129.0f;
   float captureDb = 6.0f;        // stronger frame survives a collision by this margin
   float interfFloorDbm = -135.0f;   // weaker than this: not even interference
+  // Thermal noise in 125 kHz plus a 6 dB noise figure (-174 + 51 + 6), for
+  // the SNR a receiver reports: -12 dB at the sensitivity limit.
+  float noiseDbm = -117.0f;
   float rxGainDb = 2.0f;
 };
 
@@ -56,7 +59,12 @@ class VirtualChannel {
   bool busy(uint64_t nowMs) const;
   // Pops one frame whose airtime has ended and that survived. Returns its
   // length (0 if none ready) and fills `rssiDbm`.
-  size_t receive(uint8_t* out, size_t cap, float& rssiDbm, uint64_t nowMs);
+  // `snrDb` is the received power over the model's noise floor.
+  size_t receive(uint8_t* out, size_t cap, float& rssiDbm, float& snrDb, uint64_t nowMs);
+  size_t receive(uint8_t* out, size_t cap, float& rssiDbm, uint64_t nowMs) {
+    float snr;
+    return receive(out, cap, rssiDbm, snr, nowMs);
+  }
 
   const ChannelStats& stats() const { return stats_; }
 

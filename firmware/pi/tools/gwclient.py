@@ -124,7 +124,9 @@ FROM_EVENTS = {
     # protocol 1.10
     31: ("trace_result", {1: ("node_id", "fx32"), 2: ("answered", "bool"),
                           3: ("forward_nodes", "pfx32"), 4: ("forward_rssi_dbm", "psint"),
-                          5: ("back_nodes", "pfx32"), 6: ("back_rssi_dbm", "psint")}),
+                          5: ("back_nodes", "pfx32"), 6: ("back_rssi_dbm", "psint"),
+                          # protocol 1.20: quarter-dB, -128 = that radio gave none
+                          7: ("forward_snr_qdb", "psint"), 8: ("back_snr_qdb", "psint")}),
     # protocol 1.12 (32-33 are 1.11's)
     34: ("node_telemetry", {1: ("node_id", "fx32"), 2: ("battery_pct", "opt"), 3: ("battery_mv", "opt"),
                             4: ("uptime_s", "opt"), 5: ("age_s", "u32"), 6: ("rssi_dbm", "osint")}),

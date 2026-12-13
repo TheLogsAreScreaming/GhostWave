@@ -12,6 +12,7 @@ import '../link/contact_card.dart';
 import 'history_crypto.dart';
 import 'models.dart';
 import 'node_journal.dart';
+import 'path_trace.dart';
 import 'timeline.dart';
 import 'team_trails.dart';
 import 'waypoints.dart';
@@ -78,6 +79,7 @@ class StoredMesh {
     this.signalLog = const [],
     this.waypoints = const WaypointBook(),
     this.telemetry = const {},
+    this.traces = const [],
     this.problem = HistoryProblem.none,
   });
 
@@ -116,6 +118,7 @@ class StoredMesh {
       signalLog: signalLogFromJson(j['signal']),
       waypoints: WaypointBook.fromJson(j['waypoints']),
       telemetry: _telemetryFromJson(j['telemetry']),
+      traces: traceHistoryFromJson(j['traces']),
     );
   }
 
@@ -155,6 +158,9 @@ class StoredMesh {
   /// Last-known telemetry per node (from protocol 1.12 pushes and GetTelemetry).
   final Map<int, NodeTelemetry> telemetry;
 
+  /// Traceroutes run from this radio, oldest first.
+  final List<PathTrace> traces;
+
   /// Why this snapshot is empty, if the saved one could not be read. Not saved.
   final HistoryProblem problem;
 
@@ -182,6 +188,7 @@ class StoredMesh {
     if (signalLog.isNotEmpty) 'signal': [for (final x in signalLog) x.toJson()],
     if (!waypoints.isEmpty) 'waypoints': waypoints.toJson(),
     if (telemetry.isNotEmpty) 'telemetry': [for (final t in telemetry.values) t.toJson()],
+    if (traces.isNotEmpty) 'traces': [for (final t in traces) t.toJson()],
   };
 }
 

@@ -87,7 +87,7 @@ bool VirtualChannel::busy(uint64_t nowMs) const {
   return false;
 }
 
-size_t VirtualChannel::receive(uint8_t* out, size_t cap, float& rssiDbm, uint64_t nowMs) {
+size_t VirtualChannel::receive(uint8_t* out, size_t cap, float& rssiDbm, float& snrDb, uint64_t nowMs) {
   expire(nowMs);   // what is left and has ended decoded cleanly
   Rec* best = nullptr;
   for (Rec& r : recs_)
@@ -97,6 +97,7 @@ size_t VirtualChannel::receive(uint8_t* out, size_t cap, float& rssiDbm, uint64_
   if (best->len > cap) return 0;
   std::memcpy(out, best->buf.data(), best->len);
   rssiDbm = best->powerDbm;
+  snrDb = best->powerDbm - model_.noiseDbm;
   ++stats_.decoded;
   return best->len;
 }

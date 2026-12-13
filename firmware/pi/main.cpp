@@ -58,6 +58,7 @@
 #include <cctype>
 #include <cerrno>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -381,6 +382,23 @@ class StdoutApp : public gw::AppPort {
     if (link) link->onLinkPing(node, answered, forwardDbm, reverseDbm);
   }
   void onTrace(const gw::TraceResult& r) override {
+    if (!r.answered) {
+      std::printf("trace %08x: no answer (path unknown)\n", r.target);
+    } else {
+      auto list = [](const std::vector<gw::TraceHop>& v) {
+        for (const auto& h : v) {
+          std::printf(" -> %08x (%d dBm", h.node, h.rssiDbm);
+          if (h.snrQdb != -128) std::printf(", SNR %.2f dB", h.snrQdb / 4.0);
+          std::printf(")");
+        }
+      };
+      std::printf("trace %08x: out", r.target);
+      list(r.forward);
+      std::printf("\n  back");
+      list(r.back);
+      std::printf("\n");
+    }
+    std::fflush(stdout);
     if (link) link->onTrace(r);
   }
   void onNeighbor(uint32_t id, const gw::Position& pos, bool isNew) override {
@@ -957,8 +975,8 @@ int main(int argc, char** argv) {
   for (;;) {
     uint64_t now = nowMs();
     if (link) link->poll(now);
-    float rssi = 0;
-    if (size_t len = radio->receive(buf, sizeof buf, rssi)) router.onReceive(buf, len, rssi, now);
+    float rssi = 0, snr = NAN;
+    if (size_t len = radio->receive(buf, sizeof buf, rssi, snr)) router.onReceive(buf, len, rssi, snr, now);
     if (gps >= 0) {
       char c[128];
       ssize_t n = read(gps, c, sizeof c);
