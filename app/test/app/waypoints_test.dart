@@ -23,6 +23,9 @@ import '../link/fake_node.dart';
 import 'mesh_controller_test.dart' show answeringNode, bob, settle;
 import 'phone_qol_test.dart' show RecordingAlerts;
 
+/// Message IDs the fake node hands out: unique, like a real node's.
+int _fakeMsgIds = 0;
+
 void main() {
   late Directory dir;
   late SharedPreferences prefs;
@@ -62,11 +65,7 @@ void main() {
           conn.send(
             pb.FromRadio(
               reqId: r.reqId,
-              sendQueued: pb.SendQueued(
-                dest: 0xFFFFFFFF,
-                msgId: 0x7000 + s.clientMsgId % 1000,
-                clientMsgId: s.clientMsgId,
-              ),
+              sendQueued: pb.SendQueued(dest: 0xFFFFFFFF, msgId: 0x7000 + ++_fakeMsgIds, clientMsgId: s.clientMsgId),
             ),
           );
         default:

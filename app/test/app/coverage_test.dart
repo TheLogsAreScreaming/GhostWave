@@ -145,7 +145,10 @@ void main() {
       c.dispose();
       final again = make()..listen(coverageProvider, (_, _) {});
       addTearDown(again.dispose);
-      await settle();
+      // the walks load from a real file: wait for it, not a fixed number of turns
+      for (var i = 0; i < 100 && again.read(coverageProvider).walks.isEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
       final walks = again.read(coverageProvider).walks;
       expect(walks.single.intervalS, 60);
       expect(walks.single.running, isFalse);

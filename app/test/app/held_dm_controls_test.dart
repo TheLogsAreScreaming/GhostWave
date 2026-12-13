@@ -23,6 +23,9 @@ import '../support/history_keys.dart';
 import 'mesh_controller_test.dart' show bob, settle;
 import 'phone_qol_test.dart' show RecordingAlerts;
 
+/// Message IDs the fake node hands out: unique, like a real node's.
+int _fakeMsgIds = 0;
+
 /// A 1.15 node that holds every DM, and answers CancelSend as told.
 class HoldingNode {
   HoldingNode({int minor = 15}) {
@@ -45,7 +48,7 @@ class HoldingNode {
               reqId: id,
               sendQueued: pb.SendQueued(
                 dest: r.sendText.dest,
-                msgId: 0x3000 + r.sendText.clientMsgId % 1000,
+                msgId: 0x3000 + ++_fakeMsgIds,
                 clientMsgId: r.sendText.clientMsgId,
                 held: true,
               ),
