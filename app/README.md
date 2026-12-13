@@ -14,6 +14,7 @@ any other mesh app.
 | Feature | State |
 |---|---|
 | **Connect:** host:port, remembered, Hello handshake, auto-reconnect with backoff | done |
+| **Link supervisor:** the handshake waits longer while the node keeps sending (each quiet stretch 8 s, 60 s in all); Bluetooth scans for the node before every reconnect and never connects to one it can't see; after 5 failures in a row it only scans until the node is seen; a pairing that is gone or keeps failing stops in a "Pair again" state instead of looping the passkey dialog. Backoff 1/2/5/10/20 s, 15 s heartbeat and the 60 s background retry are unchanged. Simulated with a fake Bluetooth layer only, not tried on a phone | done (untested on phones) |
 | **Me:** node ID, name, keys, contact-card QR code (copy as text too) | done |
 | **Contacts:** scan a QR code or paste the card text → `AddContact`; last seen and position from `Neighbor` beacons; "heard nearby" list with "Ask for key" and messages held until the key arrives; key-change warning | done |
 | **Group channels** (node protocol 1.1): create a channel (new random key) and share it by QR code or text (`ghostwave-ch:…`), join by scanning or pasting, channel chat with sender names, leave; best effort (a few hops, no receipts), saved on the phone, offline outbox | done |

@@ -223,6 +223,12 @@ class LinkStateCard extends ConsumerWidget {
         'Connected to ${radio ?? decodeLenient(info.name)}',
         '$target · node ${nodeIdHex(info.nodeId)} · ${info.firmware}',
       ),
+      LinkWaiting(:final target, :final reason, probing: true) => (
+        Icons.bluetooth_searching,
+        scheme.tertiary,
+        'Looking for the radio',
+        '$target: $reason. It connects as soon as it is seen.',
+      ),
       LinkWaiting(:final target, :final reason, :final retryIn) => (
         Icons.schedule,
         scheme.tertiary,
@@ -234,6 +240,12 @@ class LinkStateCard extends ConsumerWidget {
         scheme.error,
         wrong ? 'Wrong PIN' : 'PIN needed',
         '$target asks for the PIN it printed when it started.',
+      ),
+      LinkNeedsRepair(:final target, :final reason) => (
+        Icons.bluetooth_disabled,
+        scheme.error,
+        'Pair again',
+        '$target: $reason',
       ),
       LinkFailed(:final target, :final reason) => (Icons.error, scheme.error, 'Stopped', '$target: $reason'),
     };
@@ -247,6 +259,7 @@ class LinkStateCard extends ConsumerWidget {
             LinkWaiting() when !bluetooth => 'Check Wi-Fi and the node address. Reconnection is automatic.',
             LinkFailed() when !bluetooth => 'Check the host and port, then retry on the same network.',
             LinkNeedsPin() => 'Use the PIN printed by the node at startup.',
+            LinkNeedsRepair() => 'Forget the radio in the phone\'s Bluetooth settings, then tap Pair again.',
             LinkWaiting() => 'Keep the radio nearby and Bluetooth enabled. Reconnection is automatic.',
             LinkFailed() => 'Check Nearby devices permission and the pairing code. If the radio pairing was cleared, forget it in Android Bluetooth settings and pair again.',
             _ => 'For Bluetooth, power the radio and disconnect any other phone using it.',
@@ -256,6 +269,10 @@ class LinkStateCard extends ConsumerWidget {
           LinkNeedsPin() => TextButton(
             onPressed: () => unawaited(askForPin(context, ref, state as LinkNeedsPin)),
             child: const Text('Enter PIN'),
+          ),
+          LinkNeedsRepair() => TextButton(
+            onPressed: () => ref.read(nodeLinkProvider).retryNow(),
+            child: const Text('Pair again'),
           ),
           LinkWaiting() || LinkFailed() => TextButton(
             onPressed: () => ref.read(nodeLinkProvider).retryNow(),

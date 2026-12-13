@@ -42,6 +42,7 @@ class ConnectionBar extends ConsumerWidget {
         'Retrying',
         '${radio?.displayName ?? target} in ${retryIn.inSeconds} s',
       ),
+      LinkNeedsRepair(:final reason) => (Icons.bluetooth_disabled, scheme.error, 'Pair again', reason),
       LinkFailed(:final reason) => (Icons.error_outline, scheme.error, 'Stopped', reason),
       LinkNeedsPin(:final wrong) => (
         Icons.lock_outline,

@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:typed_data';
+
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ghostwave_app/src/gen/ghostwave.pb.dart' as pb;
@@ -504,4 +507,97 @@ void main() {
       });
     });
   });
+
+  group('handshake watchdog', () {
+    // A connection whose node answers only when told to.
+    (LinkSession, _QuietConn) open({Duration replyTimeout = const Duration(seconds: 8)}) {
+      final c = _QuietConn();
+      return (LinkSession(c, replyTimeout: replyTimeout), c);
+    }
+
+    test('Hello keeps waiting while the node keeps sending, then gets NodeInfo', () {
+      fakeAsync((fa) {
+        final (s, c) = open();
+        pb.NodeInfo? info;
+        Object? err;
+        unawaited(s.hello('t').then((i) => info = i, onError: (Object e) => err = e));
+        fa.flushMicrotasks();
+        // a busy node: an event every 5 s for 30 s, well past the 8 s timeout
+        for (var i = 0; i < 6; i++) {
+          fa.elapse(const Duration(seconds: 5));
+          c.send(pb.FromRadio(neighbor: pb.Neighbor(nodeId: i + 1)));
+          fa.flushMicrotasks();
+        }
+        expect(err, isNull);
+        c.send(pb.FromRadio(reqId: c.lastReq, nodeInfo: pb.NodeInfo(nodeId: 5)));
+        fa.flushMicrotasks();
+        expect(info?.nodeId, 5);
+      });
+    });
+
+    test('Hello to a silent node times out after one quiet stretch', () {
+      fakeAsync((fa) {
+        final (s, _) = open();
+        Object? err;
+        unawaited(s.hello('t').then((_) {}, onError: (Object e) => err = e));
+        fa.elapse(const Duration(seconds: 7));
+        expect(err, isNull);
+        fa.elapse(const Duration(seconds: 2));
+        expect(err, isA<ReplyTimeoutException>());
+      });
+    });
+
+    test('a node that chatters but never answers is still cut off at the cap', () {
+      fakeAsync((fa) {
+        final (s, c) = open();
+        Object? err;
+        unawaited(s.hello('t').then((_) {}, onError: (Object e) => err = e));
+        for (var i = 0; i < 20 && err == null; i++) {
+          fa.elapse(const Duration(seconds: 4));
+          c.send(pb.FromRadio(neighbor: pb.Neighbor(nodeId: 1)));
+          fa.flushMicrotasks();
+        }
+        expect(err, isA<ReplyTimeoutException>());
+        expect(fa.elapsed, lessThanOrEqualTo(kMaxExtendedWait + const Duration(seconds: 8)));
+      });
+    });
+
+    test('ordinary requests keep their fixed timeout', () {
+      fakeAsync((fa) {
+        final (s, c) = open();
+        Object? err;
+        unawaited(s.request(pb.ToRadio(getStatus: pb.GetStatus())).then((_) {}, onError: (Object e) => err = e));
+        for (var i = 0; i < 3; i++) {
+          fa.elapse(const Duration(seconds: 3));
+          c.send(pb.FromRadio(neighbor: pb.Neighbor(nodeId: 1)));
+          fa.flushMicrotasks();
+        }
+        expect(err, isA<ReplyTimeoutException>());
+      });
+    });
+  });
+}
+
+class _QuietConn implements TransportConnection {
+  final StreamController<Uint8List> _in = StreamController<Uint8List>();
+  final FrameReader _reader = FrameReader();
+  int lastReq = 0;
+
+  @override
+  Stream<Uint8List> get input => _in.stream;
+
+  @override
+  void write(List<int> bytes) {
+    _reader.push(bytes);
+    for (final e in _reader.drain()) {
+      if (e is Frame) lastReq = pb.ToRadio.fromBuffer(e.body).reqId;
+    }
+  }
+
+  void send(pb.FromRadio m) => _in.add(encodeFrame(m.writeToBuffer()));
+
+  @override
+  Future<void> close() async {
+    if (!_in.isClosed) await _in.close();
+  }
 }

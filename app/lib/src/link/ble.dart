@@ -144,17 +144,71 @@ class BleNodeRef {
   String encode() => 'ble:$id|$name';
 }
 
+/// How long a scan looks for the node before a connect (and per probe).
+const Duration kBleScanWindow = Duration(seconds: 8);
+
+/// A sighting this recent counts as fresh: [BleTransport.open] connects
+/// without scanning again.
+const Duration kBleSeenFresh = Duration(seconds: 10);
+
+/// The node was not seen advertising during the scan before a connect.
+/// Retried: it comes back into range, powers on, or the phone that held it
+/// lets go.
+class BleNotSeenException implements Exception {
+  /// Creates the exception.
+  const BleNotSeenException();
+
+  @override
+  String toString() => 'not seen nearby (no Bluetooth advertising from it)';
+}
+
 /// [Transport] over Bluetooth LE. Each [open] is a fresh GATT connection, so
 /// `NodeLink`'s heartbeat and reconnect work exactly as they do on TCP.
-class BleTransport implements Transport {
+///
+/// Each [open] first scans for the node and connects only once it is seen
+/// advertising: a connect to a cached device ID that is out of range can hang
+/// for the platform's whole connect timeout, and a node advertises only while
+/// no phone is connected to it. [probe] is that scan alone.
+class BleTransport implements Transport, ProbeTransport {
   /// Creates a transport to [node].
-  BleTransport(this.node, this.radio);
+  BleTransport(
+    this.node,
+    this.radio, {
+    this.scanBeforeConnect = true,
+    this.scanWindow = kBleScanWindow,
+    DateTime Function()? clock,
+  }) : _now = clock ?? DateTime.now;
 
   /// The node.
   final BleNodeRef node;
 
   /// The phone's Bluetooth.
   final BleRadio radio;
+
+  /// Scan for the node before each connect.
+  final bool scanBeforeConnect;
+
+  /// See [kBleScanWindow].
+  final Duration scanWindow;
+
+  final DateTime Function() _now;
+  DateTime? _seenAt;
+
+  @override
+  Future<bool> probe() async {
+    if (await radio.availability() != BleAvailability.on) return false;
+    return _scanFor();
+  }
+
+  Future<bool> _scanFor() async {
+    try {
+      await radio.scan().firstWhere((a) => a.id == node.id).timeout(scanWindow);
+      _seenAt = _now();
+      return true;
+    } on Object {
+      return false;
+    }
+  }
 
   static const String _authHelp =
       'Bluetooth pairing failed. Type the passkey the node shows: a new one each time, on its screen, or on '
@@ -185,6 +239,11 @@ class BleTransport implements Transport {
       case BleAvailability.unknown:
         break;
     }
+    final seen = _seenAt;
+    final fresh = seen != null && _now().difference(seen) < kBleSeenFresh;
+    _seenAt = null;
+    if (scanBeforeConnect && !fresh && !await _scanFor()) throw const BleNotSeenException();
+    _seenAt = null;
     final link = await radio.connect(node.id);
     int mtu;
     try {
@@ -197,10 +256,10 @@ class BleTransport implements Transport {
       await link.subscribe();
     } on BleAuthException {
       await conn.close();
-      throw const TransportFatalException(_authHelp);
+      throw const TransportRepairException(_authHelp);
     } on BleStaleBondException {
       await conn.close();
-      throw const TransportFatalException(_staleHelp);
+      throw const TransportRepairException(_staleHelp);
     } on Object {
       await conn.close();
       rethrow;

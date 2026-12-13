@@ -89,6 +89,7 @@ String _activeWord(LinkState s) => switch (s) {
   LinkConnecting() => 'Connecting',
   LinkWaiting() => 'Reconnecting',
   LinkNeedsPin() => 'Needs PIN',
+  LinkNeedsRepair() => 'Pair again',
   LinkFailed() => 'Stopped',
   LinkIdle() => 'Disconnected',
 };

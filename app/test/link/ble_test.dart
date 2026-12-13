@@ -99,6 +99,11 @@ class FakeRadio implements BleRadio {
   bool staleBond = false;
   bool failWrites = false;
   bool connectFails = false;
+
+  /// The node advertises (is not connected to another phone, is in range).
+  bool advertising = true;
+  int scans = 0;
+  int connects = 0;
   BleAvailability state = BleAvailability.on;
   final List<FakeLink> links = <FakeLink>[];
   final List<pb.ToRadio> requests = <pb.ToRadio>[];
@@ -110,10 +115,21 @@ class FakeRadio implements BleRadio {
   Future<void> ensurePermissions() async {}
 
   @override
-  Stream<BleAdvert> scan() => const Stream.empty();
+  Stream<BleAdvert> scan() {
+    scans++;
+    // like a real scan: sightings while it runs, never done on its own
+    late final StreamController<BleAdvert> c;
+    c = StreamController<BleAdvert>(
+      onListen: () {
+        if (advertising) scheduleMicrotask(() => c.add(const BleAdvert('AA:BB', 'GhostWave-a11b', -60)));
+      },
+    );
+    return c.stream;
+  }
 
   @override
   Future<BleLink> connect(String id) async {
+    connects++;
     if (connectFails) throw StateError('out of range');
     final l = FakeLink(this);
     links.add(l);
@@ -245,7 +261,7 @@ void main() {
       final link = NodeLink();
       link.connect(BleTransport(node, radio));
       fa.flushMicrotasks();
-      expect(link.state, isA<LinkFailed>());
+      expect(link.state, isA<LinkNeedsRepair>(), reason: 'a lost or refused bond is terminal: pair again');
       expect((link.state as LinkFailed).reason, contains('passkey'));
       expect(radio.links.single.closed, isTrue);
       fa.elapse(const Duration(minutes: 2));
@@ -265,7 +281,7 @@ void main() {
       final link = NodeLink();
       link.connect(BleTransport(node, radio));
       fa.flushMicrotasks();
-      expect(link.state, isA<LinkFailed>());
+      expect(link.state, isA<LinkNeedsRepair>());
       expect((link.state as LinkFailed).reason, allOf(contains('forget'), contains('passkey the node shows')));
       fa.elapse(const Duration(minutes: 2));
       expect(radio.links, hasLength(1)); // no retry loop
@@ -289,6 +305,69 @@ void main() {
       link.connect(BleTransport(node, radio));
       fa.flushMicrotasks();
       expect((link.state as LinkFailed).reason, contains('Nearby devices'));
+      link.dispose();
+      fa.flushTimers(flushPeriodicTimers: false);
+    });
+  });
+
+  test('each reconnect scans first; a node not advertising is not connected to', () {
+    fakeAsync((fa) {
+      final radio = FakeRadio()..advertising = false;
+      final link = NodeLink();
+      link.connect(BleTransport(node, radio));
+      fa.flushMicrotasks();
+      fa.elapse(kBleScanWindow);
+      expect(link.state, isA<LinkWaiting>());
+      expect((link.state as LinkWaiting).reason, contains('not seen nearby'));
+      expect(radio.connects, 0, reason: 'no connect to a node that is not seen');
+      radio.advertising = true;
+      fa.elapse(const Duration(seconds: 2)); // the second try comes 2 s after a failed first
+      expect(link.state, isA<LinkUp>());
+      expect(radio.connects, 1);
+      link.dispose();
+      fa.flushTimers(flushPeriodicTimers: false);
+    });
+  });
+
+  test('after 5 failures in a row it only scans until the node is seen, then connects', () {
+    fakeAsync((fa) {
+      final radio = FakeRadio()..connectFails = true;
+      final link = NodeLink();
+      link.connect(BleTransport(node, radio));
+      fa.flushMicrotasks();
+      // 2 + 5 + 10 + 20 s of backoff: attempts 1..5 all fail at connect
+      fa.elapse(const Duration(seconds: 38));
+      expect(radio.connects, 5);
+      expect((link.state as LinkWaiting).probing, isTrue);
+      radio.advertising = false;
+      fa.elapse(const Duration(seconds: 100));
+      expect(radio.connects, 5, reason: 'scan-only probes while it is not seen');
+      expect((link.state as LinkWaiting).probing, isTrue);
+      expect((link.state as LinkWaiting).reason, contains('looking for it'));
+      final scansBefore = radio.scans;
+      radio
+        ..advertising = true
+        ..connectFails = false;
+      fa.elapse(const Duration(seconds: 21));
+      expect(link.state, isA<LinkUp>());
+      expect(radio.connects, 6);
+      expect(radio.scans, scansBefore + 1, reason: 'the probe sighting is fresh: no second scan before the connect');
+      link.dispose();
+      fa.flushTimers(flushPeriodicTimers: false);
+    });
+  });
+
+  test('Retry now after probing goes straight back to a full attempt', () {
+    fakeAsync((fa) {
+      final radio = FakeRadio()..connectFails = true;
+      final link = NodeLink(probeAfterFailures: 1);
+      link.connect(BleTransport(node, radio));
+      fa.flushMicrotasks();
+      expect((link.state as LinkWaiting).probing, isTrue);
+      radio.connectFails = false;
+      link.retryNow();
+      fa.flushMicrotasks();
+      expect(link.state, isA<LinkUp>());
       link.dispose();
       fa.flushTimers(flushPeriodicTimers: false);
     });
