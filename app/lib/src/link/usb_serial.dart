@@ -32,11 +32,29 @@ class SerialPortEntry {
   /// Whether this is likely a radio board rather than a Bluetooth or modem
   /// port: a USB device, by its IDs or its name.
   bool get looksLikeRadio {
+    final d = description.toLowerCase();
+    // a phone on a cable (charging, or USB debugging) is not a radio
+    if (_phoneVendors.contains(vendorId) || d.contains('android') || d.contains('iphone')) return false;
     if (vendorId != null) return true;
     final n = name.toLowerCase();
     if (n.contains('bluetooth') || n.contains('blth') || n.contains('debug-console')) return false;
     return n.contains('usb') || n.contains('acm') || n.startsWith('com');
   }
+
+  /// USB vendor IDs of phone makers (none of them make a radio board):
+  /// Samsung, Google, Apple, Motorola, LG, Huawei, Xiaomi, OnePlus, Sony, HTC.
+  static const Set<int> _phoneVendors = {
+    0x04e8,
+    0x18d1,
+    0x05ac,
+    0x22b8,
+    0x1004,
+    0x12d1,
+    0x2717,
+    0x2a70,
+    0x0fce,
+    0x0bb4,
+  };
 
   /// What to show: the description, else the port name.
   String get label => description.isNotEmpty ? description : name;

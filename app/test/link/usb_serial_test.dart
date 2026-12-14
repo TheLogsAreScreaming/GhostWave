@@ -91,6 +91,29 @@ void main() {
     expect(const SerialPortEntry('/dev/cu.Bluetooth-Incoming-Port').looksLikeRadio, isFalse);
     expect(const SerialPortEntry('/dev/cu.BLTH').looksLikeRadio, isFalse);
     expect(const SerialPortEntry('/dev/cu.debug-console').looksLikeRadio, isFalse);
+    // phones on a cable: by vendor ID, or by name when the ID is unknown
+    expect(
+      const SerialPortEntry(
+        '/dev/cu.usbmodemR5X0000002',
+        description: 'SAMSUNG_Android',
+        vendorId: 0x04e8,
+        productId: 0x6860,
+      ).looksLikeRadio,
+      isFalse,
+    );
+    expect(const SerialPortEntry('18d1:4ee7', vendorId: 0x18d1).looksLikeRadio, isFalse);
+    expect(const SerialPortEntry('/dev/cu.usbmodem1', description: 'Pixel Android').looksLikeRadio, isFalse);
+    expect(const SerialPortEntry('/dev/cu.usbmodem2', description: 'iPhone').looksLikeRadio, isFalse);
+    // radio boards are still radios
+    expect(
+      const SerialPortEntry(
+        '/dev/cu.usbmodem1434101',
+        description: 'WisCore RAK4631 Board',
+        vendorId: 0x239a,
+      ).looksLikeRadio,
+      isTrue,
+    );
+    expect(const SerialPortEntry('10c4:ea60', vendorId: 0x10c4).looksLikeRadio, isTrue);
     expect(const SerialPortEntry('/dev/cu.x', description: 'CP2102').label, 'CP2102');
     expect(const SerialPortEntry('/dev/cu.x').label, '/dev/cu.x');
   });
