@@ -1543,6 +1543,7 @@ static void testSosOfferAfterBeaconAnswers() {
     if (!offerAt || !beaconAt) continue;   // met by c's beacon first: nothing to wait for
     ++checked;
     CHECK(offerAt >= beaconAt + 2000);   // the answer window is over
+    CHECK(offerAt >= beaconAt + 5000);   // and IDENT asks prompted by the beacon
     // no answer to b's beacon from c or d starts after the offer
     for (size_t i = 0; i < m.frames.size(); ++i) {
       Packet p;
@@ -1553,6 +1554,207 @@ static void testSosOfferAfterBeaconAnswers() {
   }
   std::printf("  offers checked after a carrier beacon: %d of 12 runs\n", checked);
   CHECK(checked >= 4);
+}
+
+// The other vmesh case: b, carrying an SOS and a DM for d, meets c and d.
+// It hands the DM to d and d answers with an ACK at once; b's offer to c
+// went out right behind the DATA, and where c hears d but b does not, d's
+// ACK collided with it at c. An offer now waits out the answers to the last
+// DATA or ACK b sent: the ACK, or a relay of the DATA (up to 4 airtimes).
+// It also waits out answers to the last beacon b heard (seed 18: c's beacon
+// prompted b's offer, and d answered that beacon on top of it).
+static void testSosOfferAfterDataAnswers() {
+  std::printf("router: an SOS offer waits until answers to the carrier's last DATA or heard beacon are done\n");
+  int checked = 0, afterBeacon = 0, afterHeardData = 0;
+  for (uint64_t seed = 1; seed <= 12; ++seed) {
+    Medium m;
+    m.tweak = [seed](Config& c) { c.rngSeed = seed * 1000 + c.nodeId; };
+    auto& a = m.add(600, 0);
+    auto& b = m.add(601, 2);
+    m.add(602, 9.5);
+    auto& d = m.add(603, 10);
+    m.run(5000);
+    a.router->addKnownPosition(603, d.pos, m.now);
+    CHECK(a.router->send(603, {'o', 'k'}, m.now));
+    CHECK(a.router->startSos("broken leg", 40, 3, m.now));
+    m.run(60000);
+    CHECK(b.router->hasSos(600) && b.router->storeSize() == 1);
+    m.frames.clear(), m.frameAt.clear();
+    m.move(b, 8);
+    m.run(4 * 60 * 1000);
+    CHECK(d.app.got.size() == 1);
+    // each offer from b, against the last DATA or ACK b sent before it
+    uint64_t dataAt = 0, heardBeaconAt = 0, heardDataAt = 0;
+    uint32_t dataAir = 0, heardDataAir = 0;
+    for (size_t i = 0; i < m.frames.size(); ++i) {
+      Packet p;
+      if (!decode(m.frames[i].data(), m.frames[i].size(), p)) continue;
+      if (p.type == PType::Beacon && (p.src == 602 || p.src == 603)) heardBeaconAt = m.frameAt[i];
+      if ((p.type == PType::Data || p.type == PType::Ack) && p.prevHop != shortId(601)) {
+        heardDataAt = m.frameAt[i];   // c's relay, d's ACK: their own answers may follow
+        heardDataAir = airtimeMs(Config{}.phy, m.frames[i].size());
+      }
+      if (p.prevHop != shortId(601)) continue;
+      if (p.type == PType::Sos && p.nextHop != 0 && heardDataAt && m.frameAt[i] - heardDataAt < 10000) {
+        ++afterHeardData;
+        CHECK(m.frameAt[i] >= heardDataAt + 3ull * heardDataAir);
+      }
+      if (p.type == PType::Sos && p.nextHop != 0 && heardBeaconAt && m.frameAt[i] - heardBeaconAt < 10000) {
+        ++afterBeacon;
+        CHECK(m.frameAt[i] >= heardBeaconAt + 2000);
+      }
+      if (p.type == PType::Data || p.type == PType::Ack) {
+        dataAt = m.frameAt[i];
+        dataAir = airtimeMs(Config{}.phy, m.frames[i].size());
+      } else if (p.type == PType::Sos && p.nextHop != 0 && dataAt && m.frameAt[i] - dataAt < 10000) {
+        ++checked;
+        CHECK(m.frameAt[i] >= dataAt + 4ull * dataAir);
+      }
+    }
+  }
+  std::printf("  offers checked after a carrier DATA: %d, after a heard beacon: %d, after a heard DATA/ACK: %d\n",
+              checked, afterBeacon, afterHeardData);
+  CHECK(checked >= 4 && afterBeacon >= 4 && afterHeardData >= 4);
+}
+
+static uint32_t identity(uint8_t seed[32], uint8_t start);
+
+// With identity keys, a carrier meeting a node whose key it lacks asks for
+// its IDENT, and the node answers 0.1-1 s later: an offer waits that out.
+static void testSosOfferAfterIdentAsk() {
+  std::printf("router: an SOS offer waits for the answer to the carrier's IDENT ask\n");
+  int asked = 0;
+  for (uint8_t seed = 1; seed <= 12; ++seed) {
+    Medium m;
+    m.tweak = [seed](Config& c) { c.rngSeed = seed * 1000ull + c.nodeId; };
+    uint8_t sb[32], sc[32];
+    const uint32_t idb = identity(sb, static_cast<uint8_t>(10 * seed));
+    const uint32_t idc = identity(sc, static_cast<uint8_t>(10 * seed + 130));
+    auto& a = m.add(600, 0);
+    auto& b = m.add(idb, 2);
+    auto& c = m.add(idc, 9);
+    CHECK(b.router->setSigningKey(sb, "b") && c.router->setSigningKey(sc, "c"));
+    m.run(5000);
+    CHECK(a.router->startSos("broken leg", 40, 3, m.now));
+    m.run(30000);
+    CHECK(b.router->hasSos(600));
+    m.frames.clear(), m.frameAt.clear();
+    m.move(b, 8);
+    m.run(3 * 60 * 1000);
+    CHECK(c.router->hasSos(600));
+    uint64_t askAt = 0;
+    uint32_t askAir = 0;
+    for (size_t i = 0; i < m.frames.size(); ++i) {
+      Packet p;
+      if (!decode(m.frames[i].data(), m.frames[i].size(), p) || p.prevHop != shortId(idb)) continue;
+      if (p.type == PType::Ident && p.dst == idc) {
+        askAt = m.frameAt[i];
+        askAir = airtimeMs(Config{}.phy, m.frames[i].size());
+      }
+      if (p.type == PType::Sos && p.nextHop == shortId(idc) && askAt && m.frameAt[i] - askAt < 10000) {
+        ++asked;
+        CHECK(m.frameAt[i] >= askAt + askAir + 1000);
+      }
+    }
+  }
+  std::printf("  offers checked after an IDENT ask: %d of 12 runs\n", asked);
+  CHECK(asked >= 4);
+}
+
+// A DATA b hears from others (a relay, a DM between two of its neighbors)
+// may draw answers b can't hear. Each seed runs twice: once to find when b's
+// offer goes out, then with a DATA heard 100 ms before that; the offer must
+// then wait out that frame's answers (3 of its airtimes).
+static void testSosOfferAfterHeardData() {
+  std::printf("router: an SOS offer waits for answers to a DATA the carrier hears\n");
+  Packet heard;
+  heard.type = PType::Data;
+  heard.mode = Mode::Unicast;
+  heard.src = 0x777;
+  heard.dst = 0x778;
+  heard.msgId = 0x1234;
+  heard.hopsLeft = 3;
+  heard.prevHop = 0x777;
+  heard.nextHop = 0x778;
+  heard.payload.assign(80, 0x5A);
+  uint8_t buf[kMaxFrame];
+  const size_t len = encode(heard, buf, sizeof buf);
+  CHECK(len > 0);
+  const uint32_t dur = airtimeMs(Config{}.phy, len);
+  auto firstOffer = [](Medium& m) -> uint64_t {
+    for (size_t i = 0; i < m.frames.size(); ++i) {
+      Packet p;
+      if (decode(m.frames[i].data(), m.frames[i].size(), p) && p.type == PType::Sos && p.prevHop == shortId(601) &&
+          p.nextHop == shortId(602))
+        return m.frameAt[i];
+    }
+    return 0;
+  };
+  int checked = 0;
+  for (uint64_t seed = 1; seed <= 6; ++seed) {
+    uint64_t t0 = 0;
+    for (int pass = 0; pass < 2; ++pass) {
+      Medium m;
+      m.tweak = [seed](Config& c) { c.rngSeed = seed * 1000 + c.nodeId; };
+      auto& a = m.add(600, 0);
+      auto& b = m.add(601, 2);
+      m.add(602, 9);
+      m.run(5000);
+      CHECK(a.router->startSos("broken leg", 40, 3, m.now));
+      m.run(10000);
+      m.frames.clear(), m.frameAt.clear();
+      m.move(b, 8);
+      if (pass == 0) {
+        m.run(2 * 60 * 1000);
+        t0 = firstOffer(m);
+        continue;
+      }
+      if (t0 < m.now + 200) break;   // too early to inject before it
+      m.run(t0 - 100 - m.now);
+      b.router->onReceive(buf, len, -110.f, m.now);
+      m.run(2 * 60 * 1000);
+      const uint64_t t1 = firstOffer(m);
+      ++checked;
+      CHECK(t1 >= t0 - 100 + 3ull * dur);
+    }
+  }
+  std::printf("  offers checked: %d of 6 seeds\n", checked);
+  CHECK(checked >= 3);
+}
+
+// The answer holds are capped: traffic heard every second, each frame
+// restarting the hold, must not keep an offer off the air for good.
+static void testSosOfferHoldCapped() {
+  std::printf("router: a busy channel holds an SOS offer back at most 10 s\n");
+  Medium m;
+  auto& a = m.add(600, 0);
+  auto& b = m.add(601, 2);
+  auto& c = m.add(602, 9);
+  m.run(5000);
+  CHECK(a.router->startSos("broken leg", 40, 3, m.now));
+  m.run(10000);
+  CHECK(b.router->hasSos(600));
+  m.move(b, 8);
+  const uint64_t met = m.now;
+  Packet chatter;   // a DM between two nodes b hears and c doesn't, once a second
+  chatter.type = PType::Data;
+  chatter.mode = Mode::Unicast;
+  chatter.src = 0x777;
+  chatter.dst = 0x778;
+  chatter.hopsLeft = 3;
+  chatter.prevHop = 0x777;
+  chatter.nextHop = 0x778;
+  chatter.payload.assign(60, 0x5A);
+  uint8_t buf[kMaxFrame];
+  CHECK(encode(chatter, buf, sizeof buf) > 0);
+  while (!c.router->hasSos(600) && m.now - met < 60 * 1000) {
+    chatter.msgId = static_cast<uint32_t>(m.now);
+    size_t len = encode(chatter, buf, sizeof buf);
+    b.router->onReceive(buf, len, -110.f, m.now);
+    m.run(1000);
+  }
+  CHECK(c.router->hasSos(600));
+  CHECK(m.now - met <= 20 * 1000);   // meeting, the offer's own jitter, then at most 10 s held
 }
 
 static void testSosKnownNeighbor() {
@@ -3241,6 +3443,10 @@ int main() {
   testSosPartitionedChain();
   testSosLostOffer();
   testSosOfferAfterBeaconAnswers();
+  testSosOfferAfterDataAnswers();
+  testSosOfferAfterIdentAsk();
+  testSosOfferAfterHeardData();
+  testSosOfferHoldCapped();
   testSosKnownNeighbor();
   testSosEarlyResend();
   testSosBusyChannel();

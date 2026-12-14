@@ -397,9 +397,27 @@ benefit**.
   lacks the SOS. Another neighbor out of the carrier's hearing may still be about to answer,
   and its beacon then collides with the offer at the node it was for. So an offer waits until
   the answers to the carrier's last beacon are done: its airtime, 2 s of answer jitter (a seek's
-  window for a seek beacon) and one more beacon airtime. That is at most about 3 s at the Trail
-  preset. It was one of the two causes of the intermittent vmesh failure
-  ([SOS_RELIABILITY.md](verification/SOS_RELIABILITY.md)).
+  window for a seek beacon) and one more beacon airtime. A neighbor that lacks the carrier's key
+  also asks for its IDENT 0.5–5 s after hearing that beacon, so the hold runs to 5 s plus an
+  IDENT's airtime: about 5.8 s at the Trail preset, small next to the 60 s a lost offer costs.
+  Offers also wait, checked when the offer would go out, for answers that a node the
+  carrier hears may send while sitting next to the neighbor being offered, out of the
+  carrier's hearing:
+  - to the last DATA or ACK the carrier sent or heard: the next hop's LINK_ACK or the
+    destination's ACK (sent at once), or a geo relay of it (after up to 2 airtimes of
+    contention jitter); the longer of the two, about 2 s for an 83-byte DM. A heard frame
+    counts too: a neighbor relaying the carrier's DM to its destination draws an ACK the
+    carrier may not hear;
+  - to the last beacon the carrier heard: the sender's other neighbors may answer it within
+    2 s, and that beacon is often the one that prompted the offer (about 2.6 s);
+  - to an IDENT the carrier sent to ask a node for its key: the answer comes 0.1–1 s later.
+
+  These were the causes of the intermittent vmesh failure
+  ([SOS_RELIABILITY.md](verification/SOS_RELIABILITY.md)). An offer waits for these answers at
+  most 10 s past its own ready time, so steady traffic cannot keep it off the air. Other frames
+  are not held: only an offer is a single frame whose loss costs a minute or more. Traffic the carrier cannot
+  predict (an IDENT ask prompted by a frame other than our beacon, an answer held back by a
+  rate limit, a third node's own traffic) can still collide; the probe and re-offer recover it.
 - **Probes.** A stationary neighbor beacons only every 15 min. So each offer to a neighbor
   carrying no SOS, or offer held back by those gaps, schedules a **probe**: a beacon with
   `next_hop` = that neighbor, sent when a re-offer becomes allowed plus up to 25 % jitter. The

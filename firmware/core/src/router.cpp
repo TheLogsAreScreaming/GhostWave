@@ -43,6 +43,12 @@ constexpr uint8_t kSeekTokens = 3;              // burst across episodes...
 constexpr uint64_t kSeekRefillMs = 15 * 60 * 1000;   // ...refilled one per this
 constexpr double kSeekStillM = 20;              // moved more between checks: still walking
 constexpr uint32_t kSeekAnswerMaxMs = 8000;     // cap on the answer jitter window
+constexpr uint32_t kIdentReplyMaxMs = 1000;     // an asked node answers within 0.1 s to this
+constexpr uint32_t kIdentAskMaxMs = 5000;       // a node lacking our key asks 0.5 s to this after our beacon
+constexpr size_t kIdentBytes = 120;             // an IDENT on the air
+constexpr uint32_t kAnswerHoldMaxMs = 10000;    // an offer waits for answers at most this long
+constexpr uint32_t kAnswerTurnMs = 150;         // a receiver's processing before it answers
+constexpr size_t kMaxAckBytes = 48;             // an ACK with a MAC and a position is 44 B
 constexpr uint32_t kBeaconAnswerMaxMs = 2000;   // a neighbor answers our beacon within 0.2 s to this
 constexpr uint64_t kIdentAskGapMs = 10 * 60 * 1000;   // ask one neighbor at most this often
 constexpr uint64_t kIdentReplyGapMs = 15 * 1000;      // our IDENTs are at least this far apart
@@ -491,6 +497,14 @@ void Router::onReceive(const uint8_t* buf, size_t len, float rssi, float snrDb, 
     uint64_t age = ageDecode(p.srcAge) * 1000ull;
     learn(p.src, p.srcPos, now > age ? now - age : 0);
   }
+  if (p.type == PType::Data || p.type == PType::Ack) {
+    // its next hop or destination answers at once, and a geo relay may pass
+    // it on after its contention jitter: some may be out of our hearing, so
+    // an SOS offer waits (now is about when the frame ended)
+    const uint64_t dur = airtimeMs(cfg_.phy, len);
+    const uint64_t ack = kAnswerTurnMs + 2ull * airtimeMs(cfg_.phy, kMaxAckBytes);
+    answersEnd_ = std::max(answersEnd_, now + std::max(ack, 3ull * dur + kJitterMs));
+  }
   switch (p.type) {
     case PType::Beacon:
       if (checkBeaconMac(p)) onBeacon(p, now);
@@ -633,6 +647,7 @@ void Router::serviceMac(uint64_t now) {
   TxPtr best;
   for (auto& t : txq_) {
     if (t->readyAt > now) continue;
+    if (t->waitAnswers && now < answersEnd_ && now < t->readyAt + kAnswerHoldMaxMs) continue;
     if (!best || t->pkt.prio > best->pkt.prio ||
         (t->pkt.prio == best->pkt.prio && t->seq < best->seq))
       best = t;
@@ -664,6 +679,18 @@ void Router::serviceMac(uint64_t now) {
     best->sent = true;
     ++stats_.tx;
     stats_.airMs += dur;
+    if (best->pkt.type == PType::Data || best->pkt.type == PType::Ack) {
+      // Who answers: the next hop or destination at once (LINK_ACK, ACK), and
+      // a geo relay after its contention jitter (up to 2 airtimes + jitter),
+      // for one more airtime. Some may be out of our hearing.
+      const uint64_t ack = dur + kAnswerTurnMs + 2ull * airtimeMs(cfg_.phy, kMaxAckBytes);
+      const uint64_t relay = 4ull * dur + kJitterMs;
+      answersEnd_ = std::max(answersEnd_, now + std::max(ack, relay));
+    } else if (best->pkt.type == PType::Ident && best->pkt.dst != kBroadcast) {
+      // an ask: the node answers with its IDENT 0.1-1 s after hearing it (onIdent)
+      answersEnd_ =
+          std::max<uint64_t>(answersEnd_, now + dur + kIdentReplyMaxMs + airtimeMs(cfg_.phy, len) + kJitterMs);
+    }
   } else {
     // The queue entry has already been removed. Mark the failed attempt
     // cancelled so a retained SOS offer pointer cannot indefinitely block
@@ -943,6 +970,11 @@ void Router::unicast(const Packet& f, uint16_t nh, int copies, uint64_t now) {
 // ---------------------------------------------------------------- receive --
 
 void Router::onBeacon(const Packet& p, uint64_t now) {
+  // The sender's other neighbors may answer this beacon within 0.2-2 s, and
+  // some may not hear us: an SOS offer (often prompted by this very beacon)
+  // waits until they are done.
+  answersEnd_ =
+      std::max<uint64_t>(answersEnd_, now + kBeaconAnswerMaxMs + airtimeMs(cfg_.phy, kMaxBeaconBytes) + kJitterMs);
   // A beacon without a position (the sender has no fix) still makes it a
   // neighbor: it can take direct messages, though not geographic forwarding.
   auto old = nb_.find(p.src);
@@ -1517,6 +1549,9 @@ void Router::sendBeacon(uint64_t now, uint16_t to, bool seek) {
     const uint64_t window =
         seek ? std::min<uint64_t>(kSeekAnswerMaxMs, 2ull * unit * (neighborCount(now) + 2)) + 200 : kBeaconAnswerMaxMs;
     beaconAnswersEnd_ = now + 2ull * unit + window + kJitterMs;
+    // and a neighbor lacking our key asks for our IDENT 0.5-5 s after it (wantIdent)
+    beaconAnswersEnd_ = std::max<uint64_t>(beaconAnswersEnd_,
+                                           now + unit + kIdentAskMaxMs + airtimeMs(cfg_.phy, kIdentBytes) + kJitterMs);
   }
   lastBeaconPos_ = pos_;
   beaconed_ = true;
@@ -1907,6 +1942,10 @@ bool Router::offerSos(uint32_t nbId, const uint8_t* bloom, bool known, bool prob
     // jittered: when several holders meet the same newcomer, one offer suffices
     e.offer = enqueue(g, false, now);
     e.offer->readyAt = now + rng_.range(0, 2 * airtimeMs(cfg_.phy, encodedSize(g)) + kJitterMs);
+    // Likewise answers to a DATA or ACK we send before the offer goes out
+    // (serviceMac): a DM's destination we hear may sit next to a neighbor we
+    // can't, and its ACK would collide with the offer there.
+    e.offer->waitAnswers = true;
     // An offer usually follows a neighbor's answer to our beacon, and other
     // neighbors may still be answering it, some out of our hearing (hidden
     // terminals): an offer sent then collides with their answers at the very
@@ -1993,7 +2032,7 @@ void Router::wantIdent(uint32_t id, uint64_t now) {
   if (identWant_.size() >= kIdentWantCapacity) return;
   auto a = identAsked_.find(id);
   if (a != identAsked_.end() && now - a->second < kIdentAskGapMs) return;
-  identWant_[id] = now + rng_.range(500, 5000);
+  identWant_[id] = now + rng_.range(500, kIdentAskMaxMs);
 }
 
 // dst = broadcast announces us; dst = a node asks it for its IDENT (and
@@ -2026,7 +2065,7 @@ void Router::onIdent(const Packet& p, uint64_t now) {
   ++stats_.identRx;
   if (p.dst == cfg_.nodeId && haveSigKey_ && !identReplyAt_) {
     // answer with a broadcast: every neighbor that lacks our key learns it too
-    uint64_t at = now + rng_.range(100, 1000);
+    uint64_t at = now + rng_.range(100, kIdentReplyMaxMs);
     if (identSent_) at = std::max(at, lastIdentT_ + kIdentReplyGapMs);
     identReplyAt_ = at;
   }

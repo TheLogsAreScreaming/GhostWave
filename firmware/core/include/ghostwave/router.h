@@ -428,6 +428,7 @@ class Router {
     uint64_t seq;
     bool cancelled = false;
     bool sent = false;
+    bool waitAnswers = false;   // an SOS offer: held until answersEnd_ (at most 10 s)
   };
   using TxPtr = std::shared_ptr<TxItem>;
   struct LocEntry { Position pos; uint64_t obsMs; };
@@ -601,6 +602,11 @@ class Router {
   // Until then neighbors may still be answering our last beacon with theirs
   // (0.2-2 s after hearing it; longer for a seek). SOS offers wait for it.
   uint64_t beaconAnswersEnd_ = 0;
+  // Until then answers may still be on the air that we may not hear: to the
+  // last DATA or ACK we sent or heard (the next hop's LINK_ACK, the
+  // destination's ACK, a relay of it), to our last IDENT ask, or to the last
+  // beacon we heard. SOS offers wait for it, for at most 10 s each.
+  uint64_t answersEnd_ = 0;
   bool beaconed_ = false;
   Position lastBeaconPos_;
   bool velAnchorSet_ = false;

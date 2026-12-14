@@ -36,25 +36,47 @@ failures "now and then" from a per-offer loss of roughly one in five.
 | 8 | B beacons; C and D both answer within 0.2–2 s. B offered as soon as C's answer arrived, but D, out of B's hearing at 2.5 km, answered just after, and its beacon collided with the offer at C. | Protocol (hidden terminal) |
 | 4 (after both fixes) | B sent the DM's DATA to D, D acknowledged at once, and B's offer followed 80 ms later. B could not hear D's ACK, so its CSMA check passed, and the ACK collided with the offer at C. | Protocol (hidden terminal) |
 
+Later runs (2026-12-14), each found after fixing the ones before it, turned up the rest of
+this family. In every case a node B cannot hear answers something, and the answer lands on
+B's offer at C:
+
+| Seed (run) | What D answered | Fix |
+|---|---|---|
+| 18 | C's beacon, the one that prompted B's offer (D answers within 0.2–2 s) | wait out answers to a beacon B hears |
+| 5, 29, 26 | B's beacon: D lacked B's key and asked for B's IDENT 0.5–5 s later | the beacon hold runs to 5 s plus an IDENT's airtime |
+| 4 | C's geo relay of B's DM, with its ACK, after a CSMA delay that pushed it past B's own DATA window | wait out answers to a DATA or ACK B hears |
+| — | (no case seen) an IDENT ask that B sends; the asked node answers 0.1–1 s later | wait out the answer to B's ask |
+
 **Fixed.**
 - The virtual radio no longer lets a transmitter's frames collide with each other: a new frame
   from the same sender ends that sender's previous one (`VirtualChannel::onAir`, `txId`). Two
   different senders overlapping by the same margin still collide (`tests/test_vchannel.cpp`).
 - An SOS offer waits until neighbors have finished answering the carrier's last beacon: its
-  airtime, 2 s of answer jitter, then one more beacon airtime (about 3 s at the Trail preset;
-  DESIGN §8). `testSosOfferAfterBeaconAnswers` checks it over 12 seeds, and fails with the hold
-  removed.
+  airtime, 2 s of answer jitter, then one more beacon airtime, and since 2026-12-14 until IDENT
+  asks prompted by the beacon are over (about 5.8 s at the Trail preset; DESIGN §8).
+  `testSosOfferAfterBeaconAnswers` checks it over 12 seeds, and fails with the hold removed.
 
-**Not fixed: the DATA → ACK hidden terminal (seed 4).** A destination answers a DM at once, and
-a node that cannot hear the destination may transmit into its ACK. Fixing it means holding the
-sender's next frame for the expected ACK, a change to the MAC for every frame, not just SOS. It
-is left for a separate change. The re-offer still recovers it within about 60–75 s.
+- **Answer holds** (`Router::answersEnd_`, `TxItem::waitAnswers`). An SOS offer is held, when
+  it would go out, until answers B cannot hear should be over:
+  - to a DATA or ACK that B sent or heard: an ACK at once, or a geo relay after up to two
+    airtimes;
+  - to a beacon B heard;
+  - to an IDENT ask that B sent.
 
-**After the fixes**, the same 16 seeds all passed again. One run needed a re-offer for a real
-collision (seed 4 above). Two runs needed one because B's first offer went out mid-walk at the
-edge of C's range, which is expected fading. The vmesh deadline still allows only one re-offer,
-so a run that loses two offers in a row can still fail; it should now be rarer, but 32 runs
-cannot measure a rate of a few percent. To look at one:
+  The hold applies only to SOS offers, and never runs more than 10 s past the offer's ready
+  time, so steady traffic cannot keep an offer off the air. Each hold has a host test that
+  fails without it (`testSosOfferAfterDataAnswers`, `testSosOfferAfterHeardData`,
+  `testSosOfferAfterIdentAsk`, `testSosOfferHoldCapped`, plus the 5 s check in
+  `testSosOfferAfterBeaconAnswers`). Other frames are not held: a full fix (an ACK slot for
+  every frame) would change the MAC for all traffic.
+
+**After all the fixes**, 48 seeded runs all passed, and no first offer was lost to a
+collision. Six lost their first offer because B sent it mid-walk out of C's range, after
+hearing C's beacon on a fade, and recovered on the re-offer. That is the sim's fading model
+at work, and it is now the main reason a re-offer is needed. Traffic B cannot predict (a
+third node's own frames, an answer held back by a rate limit) can still collide. The vmesh
+deadline still allows only one re-offer, so a run that loses two offers in a row can still
+fail; 48 runs cannot measure a rate of a few percent. To look at one:
 
     VMESH_SEED=4 VMESH_VLOG=1 VMESH_KEEP=1 VMESH_IF=127.0.0.1 firmware/pi/tools/vmesh.sh
 
