@@ -70,13 +70,38 @@ B's offer at C:
   `testSosOfferAfterBeaconAnswers`). Other frames are not held: a full fix (an ACK slot for
   every frame) would change the MAC for all traffic.
 
-**After all the fixes**, 48 seeded runs all passed, and no first offer was lost to a
-collision. Six lost their first offer because B sent it mid-walk out of C's range, after
-hearing C's beacon on a fade, and recovered on the re-offer. That is the sim's fading model
-at work, and it is now the main reason a re-offer is needed. Traffic B cannot predict (a
-third node's own frames, an answer held back by a rate limit) can still collide. The vmesh
-deadline still allows only one re-offer, so a run that loses two offers in a row can still
-fail; 48 runs cannot measure a rate of a few percent. To look at one:
+**After the answer holds** (a2e59c4), 48 seeded runs all passed, and no first offer was lost
+to a collision. Six lost their first offer to range instead, and took 33–73 s to recover.
+
+**Edge-of-range losses.** In all six, B heard C's beacon mid-walk at 5–5.5 km, only 0–4 dB
+over the floor (RSSI −125 to −129 dBm against −129 dBm sensitivity), and offered 2–5 s later.
+The virtual radio fades each frame independently (σ = 5 dB). So a beacon decoded that close
+to the floor most likely rode a lucky fade, and the offer back over the same average link
+reached C at −130 to −140 dBm, below sensitivity. Nothing collided: B offered over a link
+that wasn't really there. Recovery then waited for the 60 s re-offer, even when (seed 45)
+C's next beacon, 31 s later and 16 dB stronger, already showed it lacked the SOS. And in
+seed 24, the rule "not within 60 s of B hearing the seq itself" held a re-offer back after
+such a beacon.
+
+**Fixed** (DESIGN §8, "Weak links are re-checked sooner"):
+- An offer made on a beacon less than 10 dB over the demodulation floor is re-checked after
+  15 s instead of 60 s.
+- A beacon still lacking the seq, at least 6 dB stronger than the one the last offer was made
+  on, triggers a new offer at once (3 s after the last one went out).
+- These quick re-checks skip the 60 s "own flood may still reach it" rule. They are capped at
+  two per neighbor and don't count among the four re-offers, so a link that stays at the edge
+  falls back to the normal backoff.
+
+`testSosWeakLinkQuickRecheck` and `testSosReofferOnBetterLink` cover them, and fail with each
+piece removed.
+
+**After these fixes**, 48 seeded runs all passed. One lost its first offer to range and C held
+the SOS 20 s later (it had taken 33–73 s); none lost one to a collision. In seed 28 of an
+earlier run, B and C started transmitting in the same millisecond after waiting out the same
+frame; in seed 48, a third node sent a queued frame back to back with its IDENT. Such ordinary
+CSMA collisions, and traffic B cannot predict, can still cost a re-offer. The vmesh deadline
+still allows only one 60 s re-offer, so two losses in a row can still fail a run; 48 runs
+cannot measure a rate of a few percent. To look at one:
 
     VMESH_SEED=4 VMESH_VLOG=1 VMESH_KEEP=1 VMESH_IF=127.0.0.1 firmware/pi/tools/vmesh.sh
 

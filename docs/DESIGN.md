@@ -418,6 +418,20 @@ benefit**.
   are not held: only an offer is a single frame whose loss costs a minute or more. Traffic the carrier cannot
   predict (an IDENT ask prompted by a frame other than our beacon, an answer held back by a
   rate limit, a third node's own traffic) can still collide; the probe and re-offer recover it.
+- **Weak links are re-checked sooner.** A beacon decoded less than 10 dB (two fading standard
+  deviations) above the demodulation floor most likely rode a lucky fade, and an offer sent
+  back over that link is likely lost. The margin is the SNR over the SF's limit (about −2.5 dB
+  per SF step: −12.5 dB at SF9), or the RSSI over the configured sensitivity when the radio
+  reports no SNR. The offer still goes out, since it costs one frame and may get through, but
+  the next re-offer and its probe come after 15 s (plus up to 25 % jitter) instead of 60 s,
+  when a walking carrier is likely in better range. And a beacon that still lacks the seq is
+  proof the last offer was lost: when it is at least 6 dB stronger than the beacon that offer
+  was made on, the carrier offers again at once (3 s after the last offer went out, so a beacon
+  that crossed it in flight doesn't count). Each neighbor gets at most two such quick re-checks,
+  and they don't count among the four re-offers; after them the normal 60/120/240/480 s backoff
+  applies, so a link that stays at the edge isn't hammered. A quick re-check also skips the
+  "not within 60 s of hearing the seq" rule: the neighbor's beacon already shows the flood
+  didn't reach it, and at worst it drops a duplicate.
 - **Probes.** A stationary neighbor beacons only every 15 min. So each offer to a neighbor
   carrying no SOS, or offer held back by those gaps, schedules a **probe**: a beacon with
   `next_hop` = that neighbor, sent when a re-offer becomes allowed plus up to 25 % jitter. The

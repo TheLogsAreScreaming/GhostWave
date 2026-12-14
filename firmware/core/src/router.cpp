@@ -60,6 +60,11 @@ constexpr size_t kSosHeader = 4;      // seq (2), accuracy, battery
 constexpr size_t kOfferedCapacity = 32;
 constexpr uint64_t kSosReofferMs = 15 * 60 * 1000;   // to a neighbor met again
 constexpr uint64_t kSosRetryMs = 60 * 1000;   // first re-offer to a known neighbor still lacking it
+constexpr uint64_t kSosRetryWeakMs = 15 * 1000;   // re-check soon after an offer on a weak link
+constexpr uint64_t kSosRetryBetterMs = 3 * 1000;  // re-offer once the link is clearly better
+constexpr uint8_t kSosQuickMax = 2;               // at most this many quick re-checks per neighbor
+constexpr int kSosWeakMarginDb = 10;              // a beacon this close to the floor: the link is weak
+constexpr int kSosBetterDb = 6;                   // a lacking beacon this much stronger: offer again
 constexpr uint8_t kSosRetryMax = 4;           // probes after an offer: 60, 120, 240, 480 s
 constexpr size_t kSosProbeCapacity = 8;
 constexpr uint64_t kSosRelayGapMs = 15 * 60 * 1000;   // re-flood a superseding seq at most this often
@@ -677,6 +682,7 @@ void Router::serviceMac(uint64_t now) {
   txq_.erase(std::find(txq_.begin(), txq_.end(), best));
   if (radio_.transmit(buf, len)) {
     best->sent = true;
+    best->sentAt = now;
     ++stats_.tx;
     stats_.airMs += dur;
     if (best->pkt.type == PType::Data || best->pkt.type == PType::Ack) {
@@ -1876,11 +1882,19 @@ void Router::onSosAck(const Packet& p, uint64_t now) {
   t->readyAt = now + rng_.range(0, 2 * airtimeMs(cfg_.phy, encodedSize(g)) + kJitterMs);
 }
 
+double Router::rxMarginDb() const {
+  // LoRa demodulates down to about -2.5 dB per SF step below 0 dB SNR at SF4
+  // (SF7 -7.5, SF9 -12.5, SF12 -20); without an SNR, RSSI over the sensitivity
+  if (rxSnrQ_ != diag::kSnrUnknown) return rxSnrQ_ / 4.0 + 2.5 * (cfg_.phy.sf - 4);
+  return rxDbm_ - cfg_.phy.sensitivityDbm;
+}
+
 // Offer every SOS we hold that `bloom` (a neighbor's beacon filter) lacks.
 // known = false: a new neighbor, offered at most every kSosReofferMs. known =
 // true: one heard within kNbFreshMs that carries no SOS, so an earlier offer
 // was lost or it never got one: re-offered after sosRetryGap (and not within
-// kSosRetryMs of hearing the seq, while the flood may still reach it). probe:
+// kSosRetryMs of hearing the seq, while the flood may still reach it), or
+// sooner on a weak or improved link (kSosQuickMax quick re-checks). probe:
 // each offer, or offer held back, schedules a beacon with next_hop = it so that
 // its Bloom filter comes back without waiting up to 15 min for its next beacon.
 // Returns false if it lacks nothing we hold.
@@ -1888,6 +1902,19 @@ void Router::onSosAck(const Packet& p, uint64_t now) {
 bool Router::offerSos(uint32_t nbId, const uint8_t* bloom, bool known, bool probe, uint64_t now) {
   uint16_t nb16 = shortId(nbId);
   bool lacks = false;
+  // A beacon decoded just above the floor most likely rode a lucky fade, and
+  // the offer back over the same link is likely lost (DESIGN §8). It still
+  // goes out, but the neighbor is re-checked after 15 s instead of 60 s, when
+  // a walking carrier is likely in better range. And a beacon that still
+  // lacks the seq is proof the last offer was lost: when it is clearly
+  // stronger than the beacon that offer was made on, offer again at once.
+  // Both are quick re-checks, at most kSosQuickMax per neighbor, so a link
+  // that stays at the edge isn't hammered.
+  const int margin = nbId && inRx_ ? static_cast<int>(std::lround(std::clamp(rxMarginDb(), -100.0, 100.0))) : 127;
+  auto weakAt = [](const SosEntry::Offered& o) { return o.marginDb < kSosWeakMarginDb; };
+  auto gapOf = [&](const SosEntry::Offered& o) {
+    return weakAt(o) && o.quick < kSosQuickMax ? kSosRetryWeakMs : sosRetryGap(o.tries);
+  };
   for (auto& [src, e] : sos_) {
     if (src == nbId) continue;                                   // its own SOS
     auto o = e.offered.find(nb16);
@@ -1896,16 +1923,35 @@ bool Router::offerSos(uint32_t nbId, const uint8_t* bloom, bool known, bool prob
       continue;
     }
     lacks = true;
-    uint8_t tries = 0;
+    uint8_t tries = 0, quick = 0;
     uint64_t readyAt = now;
+    uint64_t jitter = kSosRetryMs / 4;
+    const bool pendingHere = e.offer && !e.offer->sent && !e.offer->cancelled && e.offer->pkt.nextHop == nb16;
+    bool quickGap = false;
     if (o != e.offered.end()) {
-      readyAt = o->second.t + (known ? sosRetryGap(o->second.tries) : kSosReofferMs);
-      if (known) tries = static_cast<uint8_t>(std::min<int>(o->second.tries + 1, 255));
+      const SosEntry::Offered& prev = o->second;
+      const bool better = known && !pendingHere && margin != 127 && prev.marginDb != 127 &&
+                          margin >= prev.marginDb + kSosBetterDb && prev.quick < kSosQuickMax;
+      quickGap = known && prev.quick < kSosQuickMax && (better || weakAt(prev));
+      const uint64_t gap = better ? kSosRetryBetterMs : gapOf(prev);
+      readyAt = prev.t + (known ? gap : kSosReofferMs);
+      if (better && e.offer && e.offer->sent && e.offer->pkt.nextHop == nb16)   // a beacon that
+        readyAt = std::max(readyAt, e.offer->sentAt + kSosRetryBetterMs);       // crossed it proves nothing
+      jitter = gap / 4;
+      quick = prev.quick;
+      if (quickGap) {   // a quick re-check is not one of the kSosRetryMax re-offers
+        ++quick;
+        tries = prev.tries;
+      } else if (known) {
+        tries = static_cast<uint8_t>(std::min<int>(prev.tries + 1, 255));
+      }
     }
-    if (known) readyAt = std::max(readyAt, e.heardMs + kSosRetryMs);   // our own flood may still reach it
+    // our own flood may still reach it; not for a quick re-check, where the
+    // neighbor's beacon showed it didn't (and at worst it drops a duplicate)
+    if (known && !quickGap) readyAt = std::max(readyAt, e.heardMs + kSosRetryMs);
     if (now < readyAt) {
       // held back: make sure its Bloom filter comes back once we may offer
-      if (probe && known && tries <= kSosRetryMax) probeSos(nb16, readyAt, kSosRetryMs / 4);
+      if (probe && known && tries <= kSosRetryMax) probeSos(nb16, readyAt, jitter);
       continue;
     }
     if (e.offer && !e.offer->sent && !e.offer->cancelled && e.offer->pkt.nextHop != nb16) {
@@ -1919,20 +1965,21 @@ bool Router::offerSos(uint32_t nbId, const uint8_t* bloom, bool known, bool prob
                                      [](auto& a, auto& b) { return a.second.t < b.second.t; });
       e.offered.erase(oldest);
     }
+    const SosEntry::Offered rec{now, tries, static_cast<int8_t>(std::min(margin, 127)), quick};
+    const uint64_t next = gapOf(rec);
     // Do not record an offer for this neighbor when the queued frame targets
     // someone else: it has not actually been offered to this recipient.
     if (e.offer && !e.offer->sent && !e.offer->cancelled) {
       if (e.offer->pkt.nextHop == nb16) {
-        e.offered[nb16] = {now, tries};
-        if (probe && tries < kSosRetryMax)
-          probeSos(nb16, now + sosRetryGap(tries), sosRetryGap(tries) / 4);
+        e.offered[nb16] = rec;
+        if (probe && tries < kSosRetryMax) probeSos(nb16, now + next, next / 4);
       } else if (probe) {
         probeSos(nb16, now + kSosRetryMs, kSosRetryMs / 4);
       }
       continue;
     }
-    e.offered[nb16] = {now, tries};
-    if (probe && tries < kSosRetryMax) probeSos(nb16, now + sosRetryGap(tries), sosRetryGap(tries) / 4);
+    e.offered[nb16] = rec;
+    if (probe && tries < kSosRetryMax) probeSos(nb16, now + next, next / 4);
     // an offer starts a fresh scoped flood in the neighbor's partition; nodes
     // that already hold this seq drop it, so it only spreads where it is new
     Packet g = e.pkt;

@@ -428,6 +428,7 @@ class Router {
     uint64_t seq;
     bool cancelled = false;
     bool sent = false;
+    uint64_t sentAt = 0;        // when it went on the air
     bool waitAnswers = false;   // an SOS offer: held until answersEnd_ (at most 10 s)
   };
   using TxPtr = std::shared_ptr<TxItem>;
@@ -478,7 +479,12 @@ class Router {
     TxPtr flood;                // pending scoped-flood rebroadcast
     uint8_t dups = 0;           // copies heard while that is pending
     TxPtr offer;                // pending offer to a neighbor
-    struct Offered { uint64_t t; uint8_t tries; };   // last offer; re-offers since
+    struct Offered {             // last offer to a neighbor
+      uint64_t t;
+      uint8_t tries;             // re-offers since
+      int8_t marginDb = 127;     // of the beacon it was made on, dB over the floor (127: unknown)
+      uint8_t quick = 0;         // quick re-checks used (kSosQuickMax)
+    };
     std::map<uint16_t, Offered> offered;             // by neighbor
   };
 
@@ -521,6 +527,7 @@ class Router {
   void onSos(const Packet& p, uint64_t now);
   void onSosAck(const Packet& p, uint64_t now);
   bool offerSos(uint32_t nbId, const uint8_t* bloom, bool known, bool probe, uint64_t now);
+  double rxMarginDb() const;   // the frame being handled: dB above the demodulation floor
   void probeSos(uint16_t nb16, uint64_t at, uint64_t jitterMs);
   void sosTick(uint64_t now);
   void sosResendTick(uint64_t now);

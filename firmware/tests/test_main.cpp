@@ -1757,6 +1757,110 @@ static void testSosOfferHoldCapped() {
   CHECK(m.now - met <= 20 * 1000);   // meeting, the offer's own jitter, then at most 10 s held
 }
 
+// An offer made on a beacon heard near the floor is likely lost (the beacon
+// rode a fade): the neighbor is re-checked after about 15 s, not 60 s, at most
+// twice; then the normal backoff. A strong link keeps the 60 s gap.
+static void testSosWeakLinkQuickRecheck() {
+  std::printf("router: an SOS offer on a weak link is re-checked after 15 s, at most twice\n");
+  // b's offers to c: times, and how long until c holds the SOS
+  struct Out { std::vector<uint64_t> offers; uint64_t got = 0; };
+  auto scenario = [](double bKm, bool snr, int dropOffers, uint64_t settleMs = 70000) {
+    Medium m;
+    m.snr = snr;
+    auto& a = m.add(600, 0);
+    auto& b = m.add(601, 2);
+    auto& c = m.add(602, 9);
+    int bi = b.radio.idx, dropped = 0;
+    Out out;
+    m.drop = [&](int from, const uint8_t* buf, size_t len) {
+      Packet p;
+      if (from != bi || !decode(buf, len, p) || p.type != PType::Sos || p.nextHop != shortId(602)) return false;
+      out.offers.push_back(m.now);
+      return dropped++ < dropOffers;
+    };
+    m.run(5000);
+    CHECK(a.router->startSos("broken leg", 40, 3, m.now));
+    m.run(settleMs);   // 70 s: past the 60 s in which b's own flood may still spread
+    CHECK(b.router->hasSos(600));
+    m.move(b, bKm);
+    const uint64_t met = m.now;
+    while (!c.router->hasSos(600) && m.now - met < 12 * 60 * 1000) m.run(500);
+    out.got = c.router->hasSos(600) ? m.now : 0;
+    return out;
+  };
+  for (bool snr : {false, true}) {
+    Out weak = scenario(6.8, snr, 1);   // 2.2 km: 2.4 dB over the floor
+    CHECK(weak.offers.size() >= 2 && weak.got);
+    if (weak.offers.size() >= 2) {
+      const uint64_t gap = weak.offers[1] - weak.offers[0];
+      std::printf("  weak link (%s): re-offer after %llu ms\n", snr ? "SNR" : "RSSI", (unsigned long long)gap);
+      CHECK(gap >= 15000 && gap <= 35000);
+    }
+  }
+  // b leaves right after hearing the SOS: the quick re-check isn't held back
+  // by the 60 s in which b's own flood might still have reached c
+  Out early = scenario(6.8, false, 1, 10000);
+  CHECK(early.offers.size() >= 2 && early.got);
+  if (early.offers.size() >= 2) {
+    std::printf("  weak link, b just heard the SOS: re-offer after %llu ms\n",
+                (unsigned long long)(early.offers[1] - early.offers[0]));
+    CHECK(early.offers[1] - early.offers[0] <= 35000);
+  }
+  Out strong = scenario(8, false, 1);   // 1 km: 12 dB over the floor
+  CHECK(strong.offers.size() >= 2 && strong.got);
+  if (strong.offers.size() >= 2) CHECK(strong.offers[1] - strong.offers[0] >= 60000);
+  // every offer lost on a weak link: two quick re-checks, then 60 s, 120 s, ...
+  Out lost = scenario(6.8, false, 100);
+  std::printf("  weak link, every offer lost: %zu offers\n", lost.offers.size());
+  CHECK(lost.offers.size() >= 4);
+  if (lost.offers.size() >= 4) {
+    CHECK(lost.offers[1] - lost.offers[0] <= 35000);
+    CHECK(lost.offers[2] - lost.offers[1] <= 35000);
+    CHECK(lost.offers[3] - lost.offers[2] >= 60000);
+  }
+}
+
+// A beacon that still lacks the seq proves the last offer was lost; when it is
+// clearly stronger than the beacon that offer was made on (b walked closer),
+// b offers again at once instead of waiting out the 60 s gap.
+static void testSosReofferOnBetterLink() {
+  std::printf("router: an SOS is re-offered at once when the link has clearly improved\n");
+  auto run = [](bool walkCloser) {
+    Medium m;
+    m.tweak = [](Config& c) { c.beaconMinMs = 20 * 1000; };
+    auto& a = m.add(600, 0);
+    auto& b = m.add(601, 2);
+    auto& c = m.add(602, 9);
+    int bi = b.radio.idx, dropped = 0;
+    std::vector<uint64_t> offers;
+    m.drop = [&](int from, const uint8_t* buf, size_t len) {
+      Packet p;
+      if (from != bi || !decode(buf, len, p) || p.type != PType::Sos || p.nextHop != shortId(602)) return false;
+      offers.push_back(m.now);
+      return dropped++ < 1;
+    };
+    m.run(5000);
+    CHECK(a.router->startSos("broken leg", 40, 3, m.now));
+    m.run(70000);
+    m.move(b, 7.8);   // 1.2 km from c: 10.4 dB over the floor, not weak
+    while (offers.empty() && m.now < 10 * 60 * 1000) m.run(100);
+    m.run(5000);
+    if (walkCloser) m.move(b, 8.8);
+    // c moves 300 m east, so it beacons (still lacking the seq) at its next
+    // chance: b hears it at 17 dB if b came closer, about 10 dB if not
+    m.move(c, 9, 0.3);
+    const uint64_t moved = m.now;
+    while (!c.router->hasSos(600) && m.now - moved < 10 * 60 * 1000) m.run(100);
+    CHECK(c.router->hasSos(600) && offers.size() >= 2);
+    return offers.size() >= 2 ? offers[1] - offers[0] : 0;
+  };
+  const uint64_t closer = run(true), same = run(false);
+  std::printf("  re-offer after %llu ms (walked closer), %llu ms (stayed)\n", (unsigned long long)closer,
+              (unsigned long long)same);
+  CHECK(same >= 60000);
+  CHECK(closer > 0 && closer < 45000);
+}
+
 static void testSosKnownNeighbor() {
   std::printf("router: an SOS reaches a neighbor heard before the carrier picked it up\n");
   Medium m;
@@ -3447,6 +3551,8 @@ int main() {
   testSosOfferAfterIdentAsk();
   testSosOfferAfterHeardData();
   testSosOfferHoldCapped();
+  testSosWeakLinkQuickRecheck();
+  testSosReofferOnBetterLink();
   testSosKnownNeighbor();
   testSosEarlyResend();
   testSosBusyChannel();
