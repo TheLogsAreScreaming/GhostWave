@@ -508,7 +508,7 @@ void Router::onReceive(const uint8_t* buf, size_t len, float rssi, float snrDb, 
     // an SOS offer waits (now is about when the frame ended)
     const uint64_t dur = airtimeMs(cfg_.phy, len);
     const uint64_t ack = kAnswerTurnMs + 2ull * airtimeMs(cfg_.phy, kMaxAckBytes);
-    answersEnd_ = std::max(answersEnd_, now + std::max(ack, 3ull * dur + kJitterMs));
+    answersEnd_ = std::max(answersEnd_, now + std::max<uint64_t>(ack, 3 * dur + kJitterMs));
   }
   switch (p.type) {
     case PType::Beacon:
