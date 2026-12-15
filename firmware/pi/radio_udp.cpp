@@ -21,7 +21,9 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <string>
 
+#include "ghostwave/packet.h"
 #include "host_radio.h"
 #include "vchannel.h"
 
@@ -40,7 +42,8 @@ uint32_t get32(const uint8_t* p) {
 class UdpRadio : public HostRadio {
  public:
   UdpRadio(int fd, const sockaddr_in& group, const UdpOptions& o, const gw::Phy& phy, uint32_t id)
-      : fd_(fd), group_(group), opt_(o), id_(id), chan_(phy, model(o), id * 0x9E3779B97F4A7C15ull ^ nowMs()) {}
+      : fd_(fd), group_(group), opt_(o), id_(id),
+        chan_(phy, model(o), id * 0x9E3779B97F4A7C15ull ^ (o.chanSeed ? o.chanSeed : nowMs())) {}
   ~UdpRadio() override { close(fd_); }
 
   bool channelBusy() override {
@@ -61,6 +64,10 @@ class UdpRadio : public HostRadio {
     d[22] = static_cast<uint8_t>(len);
     std::memcpy(d + kHeader, buf, len);
     chan_.onTransmit(len, nowMs());
+    if (opt_.log) {
+      std::printf("vradio t=%llu tx %s\n", static_cast<unsigned long long>(nowMs()), describe(buf, len).c_str());
+      std::fflush(stdout);
+    }
     ssize_t n = sendto(fd_, d, kHeader + len, 0, reinterpret_cast<const sockaddr*>(&group_),
                        sizeof group_);
     if (n != static_cast<ssize_t>(kHeader + len)) {
@@ -70,9 +77,15 @@ class UdpRadio : public HostRadio {
     return true;
   }
 
-  size_t receive(uint8_t* buf, size_t cap, float& rssiDbm) override {
+  size_t receive(uint8_t* buf, size_t cap, float& rssiDbm, float& snrDb) override {
     drain();
-    return chan_.receive(buf, cap, rssiDbm, nowMs());
+    size_t n = chan_.receive(buf, cap, rssiDbm, snrDb, nowMs());
+    if (n && opt_.log) {
+      std::printf("vradio t=%llu rx %s %.1f dBm\n", static_cast<unsigned long long>(nowMs()), describe(buf, n).c_str(),
+                  rssiDbm);
+      std::fflush(stdout);
+    }
+    return n;
   }
 
   void setPosition(const gw::Position& p) override { pos_ = p; }
@@ -106,16 +119,31 @@ class UdpRadio : public HostRadio {
       gw::Position tx{static_cast<int32_t>(get32(d + 12)) * 1e-7,
                       static_cast<int32_t>(get32(d + 16)) * 1e-7, (d[20] & 1) != 0};
       float txDbm = static_cast<int8_t>(d[21]);
-      float p = chan_.onAir(d + kHeader, len, tx, txDbm, pos_, nowMs());
+      float p = chan_.onAir(d + kHeader, len, tx, txDbm, pos_, nowMs(), src);
       if (opt_.log) {
+        const auto t = static_cast<unsigned long long>(nowMs());
+        const std::string what = describe(d + kHeader, len);
         if (!tx.valid || !pos_.valid)
-          std::printf("vradio %08x: %zu B, no position, dropped\n", src, len);
+          std::printf("vradio t=%llu %08x: %zu B, no position, dropped [%s]\n", t, src, len, what.c_str());
         else
-          std::printf("vradio %08x: %zu B, %.0f m, %.1f dBm%s\n", src, len, gw::distanceM(tx, pos_),
-                      p, p < gw::ChannelModel{}.sensitivityDbm ? ", out of range" : "");
+          std::printf("vradio t=%llu %08x: %zu B, %.0f m, %.1f dBm%s [%s]\n", t, src, len, gw::distanceM(tx, pos_),
+                      p, p < gw::ChannelModel{}.sensitivityDbm ? ", out of range" : "", what.c_str());
         std::fflush(stdout);
       }
     }
+  }
+
+  // "SOS a1b2c3d4>ffffffff id 00000007 hops 7" for the frame log.
+  static std::string describe(const uint8_t* b, size_t n) {
+    gw::Packet p;
+    if (!gw::decode(b, n, p)) return "undecodable";
+    static const char* const kNames[] = {"?",     "DATA",   "ACK",    "LINK_ACK",   "BEACON",
+                                         "IDENT", "SOS",    "SOS_ACK", "SOS_CANCEL", "DIAG"};
+    const unsigned t = static_cast<unsigned>(p.type);
+    char s[96];
+    std::snprintf(s, sizeof s, "%s %08x>%08x id %08x hops %u prev %04x", t < 10 ? kNames[t] : "?", p.src, p.dst,
+                  p.msgId, p.hopsLeft, p.prevHop);
+    return s;
   }
 
   int fd_;

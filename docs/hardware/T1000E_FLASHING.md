@@ -92,8 +92,10 @@ Indoors it may never come. For bench tests, use `setpos`: the GPS takes over as 
 ## 4. Pair a phone
 
 This is the same as on the RAK4631 (`RAK4631_FLASHING.md` section 3). Connect to `GhostWave-xxxx` in
-nRF Connect and subscribe to FromRadio. Then type the pairing key, `654321` unless changed with
-`ble pin`. No screen or computer is needed.
+nRF Connect and subscribe to FromRadio. Then type the pairing key. The T1000-E has no screen, so each
+pairing's random key is printed on the USB serial console (115200 baud): keep it connected the first
+time you pair. To pair without a computer, set a fixed key once with `ble pin <6 digits>`; `ble pin
+random` goes back to random keys. A bonded phone reconnects with no key.
 
 ## 5. Two-board bench test
 

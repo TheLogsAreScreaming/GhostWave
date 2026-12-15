@@ -28,7 +28,7 @@ void VirtualChannel::expire(uint64_t nowMs) {
 }
 
 float VirtualChannel::onAir(const uint8_t* frame, size_t len, const Position& txPos, float txDbm,
-                            const Position& myPos, uint64_t nowMs) {
+                            const Position& myPos, uint64_t nowMs, uint32_t txId) {
   ++stats_.heard;
   const float ignored = model_.interfFloorDbm - 1;
   if (!txPos.valid || !myPos.valid) {
@@ -43,6 +43,9 @@ float VirtualChannel::onAir(const uint8_t* frame, size_t len, const Position& tx
     ++stats_.outOfRange;
     return p;
   }
+  if (txId)   // the sender's previous frame has ended, whatever our clock says
+    for (Rec& r : recs_)
+      if (r.used && r.txId == txId && r.end > nowMs) r.end = nowMs;
   expire(nowMs);
   Rec* slot = nullptr;
   for (Rec& r : recs_)
@@ -57,6 +60,7 @@ float VirtualChannel::onAir(const uint8_t* frame, size_t len, const Position& tx
   Rec& n = *slot;
   n = Rec{};
   n.used = true;
+  n.txId = txId;
   n.start = nowMs;
   n.end = nowMs + airtimeMs(phy_, len);
   n.powerDbm = p;
@@ -87,7 +91,7 @@ bool VirtualChannel::busy(uint64_t nowMs) const {
   return false;
 }
 
-size_t VirtualChannel::receive(uint8_t* out, size_t cap, float& rssiDbm, uint64_t nowMs) {
+size_t VirtualChannel::receive(uint8_t* out, size_t cap, float& rssiDbm, float& snrDb, uint64_t nowMs) {
   expire(nowMs);   // what is left and has ended decoded cleanly
   Rec* best = nullptr;
   for (Rec& r : recs_)
@@ -97,6 +101,7 @@ size_t VirtualChannel::receive(uint8_t* out, size_t cap, float& rssiDbm, uint64_
   if (best->len > cap) return 0;
   std::memcpy(out, best->buf.data(), best->len);
   rssiDbm = best->powerDbm;
+  snrDb = best->powerDbm - model_.noiseDbm;
   ++stats_.decoded;
   return best->len;
 }

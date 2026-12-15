@@ -1,12 +1,15 @@
 // The result of a multi-hop traceroute (client protocol 1.10, docs/TRACEROUTE.md):
 // the path a probe took out to a node and the path its answer took back, each
-// hop with the signal the receiving radio measured. Plain data, no Flutter, so
-// other screens (link checks, history, sharing) can use it.
+// hop with the signal the receiving radio measured (RSSI, and from protocol
+// 1.20 the SNR). Plain data, no Flutter, so other screens (history, the map)
+// can use it.
+
+import '../link/geo.dart' show LatLon;
 
 /// One radio on a traced path.
 class TraceStep {
   /// Creates a step.
-  const TraceStep({required this.node, required this.rssiDbm});
+  const TraceStep({required this.node, required this.rssiDbm, this.snrQdb});
 
   /// The node ID of the radio that received the frame.
   final int node;
@@ -15,22 +18,30 @@ class TraceStep {
   /// out that is the probe from the hop before it; on the way back, the answer.
   final int rssiDbm;
 
+  /// That radio's SNR for the frame, in quarter-dB (protocol 1.20); null when
+  /// it reported none (older firmware, or a radio without the reading).
+  final int? snrQdb;
+
+  /// [snrQdb] in dB.
+  double? get snrDb => snrQdb == null ? null : snrQdb! / 4;
+
   /// The JSON form, for saving.
-  Map<String, Object> toJson() => {'node': node, 'rssi': rssiDbm};
+  Map<String, Object> toJson() => {'node': node, 'rssi': rssiDbm, 'snr': ?snrQdb};
 
   /// Reads [toJson]'s form; null when malformed.
   static TraceStep? fromJson(Object? j) {
     if (j is! Map) return null;
-    final node = j['node'], rssi = j['rssi'];
-    if (node is! int || rssi is! int) return null;
-    return TraceStep(node: node, rssiDbm: rssi);
+    final node = j['node'], rssi = j['rssi'], snr = j['snr'];
+    if (node is! int || rssi is! int || (snr != null && snr is! int)) return null;
+    return TraceStep(node: node, rssiDbm: rssi, snrQdb: snr as int?);
   }
 
   @override
-  bool operator ==(Object other) => other is TraceStep && other.node == node && other.rssiDbm == rssiDbm;
+  bool operator ==(Object other) =>
+      other is TraceStep && other.node == node && other.rssiDbm == rssiDbm && other.snrQdb == snrQdb;
 
   @override
-  int get hashCode => Object.hash(node, rssiDbm);
+  int get hashCode => Object.hash(node, rssiDbm, snrQdb);
 }
 
 /// A finished traceroute.
@@ -121,6 +132,61 @@ class PathTrace {
     if (!answered) return PathTrace.unanswered(target: target, at: at.toLocal());
     return PathTrace(target: target, answered: true, at: at.toLocal(), out: out, back: back);
   }
+}
+
+/// The most traces kept per radio, newest last.
+const kTraceHistoryMax = 50;
+
+/// [history] with [t] added at the end, oldest dropped past [max].
+List<PathTrace> recordTrace(List<PathTrace> history, PathTrace t, {int max = kTraceHistoryMax}) {
+  final all = [...history, t];
+  return all.length <= max ? all : all.sublist(all.length - max);
+}
+
+/// Reads a saved history; malformed entries are skipped.
+List<PathTrace> traceHistoryFromJson(Object? j) => [
+  if (j is List)
+    for (final e in j) ?PathTrace.fromJson(e),
+];
+
+/// One radio transmission on a traced path, as the map draws it.
+class TraceLeg {
+  /// Creates a leg.
+  const TraceLeg({required this.from, required this.step, required this.back, this.a, this.b});
+
+  /// The node that transmitted.
+  final int from;
+
+  /// The node that received, and its reading.
+  final TraceStep step;
+
+  /// Whether this is on the way back.
+  final bool back;
+
+  /// Where [from] and the receiver are, when known; a leg missing either is
+  /// listed but not drawn.
+  final LatLon? a, b;
+
+  /// Whether both ends have a position.
+  bool get drawable => a != null && b != null;
+}
+
+/// The legs of [t] both ways, starting from [me] on the way out and from the
+/// target on the way back, with positions from [posOf] (null: unknown).
+List<TraceLeg> traceLegs(PathTrace t, int me, LatLon? Function(int) posOf) {
+  final legs = <TraceLeg>[];
+  void way(List<TraceStep> steps, int start, bool back) {
+    var from = start;
+    for (final s in steps) {
+      legs.add(TraceLeg(from: from, step: s, back: back, a: posOf(from), b: posOf(s.node)));
+      from = s.node;
+    }
+  }
+
+  if (!t.answered) return legs;
+  way(t.out, me, false);
+  way(t.back, t.target, true);
+  return legs;
 }
 
 bool _listEq(List<int> a, List<int> b) {

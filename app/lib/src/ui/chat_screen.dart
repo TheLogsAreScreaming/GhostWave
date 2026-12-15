@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' show min;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -213,7 +214,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with ThreadJumper, Widg
     });
     _restoreDraft(mesh);
     final contact = mesh.contacts[widget.peer];
-    final allMessages = groupThread(mesh.messages[widget.peer] ?? const <ChatMessage>[]);
+    final allMessages = groupThread(
+      mesh.messages[widget.peer] ?? const <ChatMessage>[],
+      now: ref.read(clockProvider)(),
+    );
     final own = mesh.nodeId ?? 0;
     final view = ThreadView(
       [
@@ -425,6 +429,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with ThreadJumper, Widg
                             state: m.state,
                             held: m.held,
                             awaitingKey: m.awaitingKey,
+                            proof: m.proof,
                             replayed: m.replayed,
                             error: m.error,
                             rssiDbm: m.rssiDbm,
@@ -450,6 +455,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with ThreadJumper, Widg
                             state: item.state,
                             held: item.held,
                             awaitingKey: item.awaitingKey,
+                            // as strong as the weakest part's receipt
+                            proof: item.parts.values.map((p) => p.proof).fold(2, min),
                             replayed: item.replayed,
                             error: item.error,
                             rssiDbm: item.rssiDbm,

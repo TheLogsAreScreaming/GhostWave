@@ -1,7 +1,8 @@
 // BLE client link on the ESP32 boards (NimBLE-Arduino 1.4). The same service,
 // UUIDs, frames and pairing as the nRF52 link (ble_link.cpp), so the app treats
-// both alike: legacy pairing with MITM and a static 6-digit passkey (default
-// 654321), bonds kept in NVS, one phone at a time.
+// both alike: passkey pairing with MITM, the node displaying a new random key
+// for each pairing (LE Secure Connections), or a fixed key set with `ble pin`
+// (legacy pairing); bonds kept in NVS, one phone at a time.
 //
 // NimBLE calls back from its host task; those callbacks only copy bytes and
 // bump counters. The handler and router run in poll(), from loop().
@@ -35,7 +36,8 @@ volatile uint16_t g_connHdl = 0xFFFF;
 volatile bool g_secure = false;           // encrypted with MITM: the passkey was checked
 volatile bool g_bonded = false;
 volatile uint16_t g_mtu = 23;
-uint32_t g_pin = 654321;
+uint32_t g_pin = 0;          // fixed key; 0 = a new random one for each pairing
+bool g_fixedPin = false;
 bool g_advertise = false;
 
 NimBLEServer* g_server = nullptr;
@@ -68,13 +70,15 @@ class ServerCallbacks : public NimBLEServerCallbacks {
   void onMTUChange(uint16_t mtu, ble_gap_conn_desc*) override { g_mtu = mtu; }
 
   uint32_t onPassKeyRequest() override {
+    // the radio is on, so esp_random() is the hardware RNG; the bias of % is < 2^-12
+    const uint32_t key = g_fixedPin ? g_pin : esp_random() % 1000000u;
     char digits[7];
-    std::snprintf(digits, sizeof digits, "%06lu", static_cast<unsigned long>(g_pin));
+    std::snprintf(digits, sizeof digits, "%06lu", static_cast<unsigned long>(key));
     Serial.printf("BLE pairing: enter passkey %s on the phone\n", digits);
 #if GW_HAS_OLED
     gw::mcu::oled::showPasskey(reinterpret_cast<const uint8_t*>(digits));
 #endif
-    return g_pin;
+    return key;
   }
 
   void onAuthenticationComplete(ble_gap_conn_desc* desc) override {
@@ -108,14 +112,15 @@ bool BleLink::begin(const std::string& name, bool enabled, const char* pin) {
   name_ = name;
   g_rxLock = xSemaphoreCreateMutex();
   g_rx.reserve(kRxCap);
-  g_pin = static_cast<uint32_t>(std::strtoul(pin, nullptr, 10));
+  g_fixedPin = pin && pin[0];
+  g_pin = g_fixedPin ? static_cast<uint32_t>(std::strtoul(pin, nullptr, 10)) : 0;
 
   NimBLEDevice::init(name_);
   NimBLEDevice::setMTU(kMtu);
   NimBLEDevice::setPower(ESP_PWR_LVL_P3);
-  // Bond, MITM, no LE Secure Connections: a static passkey means legacy
-  // pairing, as on the nRF52 (CLIENT_PROTOCOL §7).
-  NimBLEDevice::setSecurityAuth(true, true, false);
+  // Bond, MITM. A random key per pairing allows LE Secure Connections; a fixed
+  // key means legacy pairing, as on the nRF52 (CLIENT_PROTOCOL §9).
+  NimBLEDevice::setSecurityAuth(true, true, !g_fixedPin);
   NimBLEDevice::setSecurityIOCap(BLE_HS_IO_DISPLAY_ONLY);
   NimBLEDevice::setSecurityPasskey(kAskMeForThePasskey);
 

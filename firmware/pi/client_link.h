@@ -44,9 +44,9 @@ class ClientLink : private gw::client::Transport {
   void onMessage(uint32_t src, uint32_t msgId, const std::vector<uint8_t>& payload) {
     h_.onMessage(src, msgId, payload);
   }
-  void onDelivered(uint32_t dst, uint32_t msgId) { h_.onDelivered(dst, msgId); }
+  void onDelivered(uint32_t dst, uint32_t msgId, uint8_t proof) { h_.onDelivered(dst, msgId, proof); }
   void onSos(const gw::SosInfo& s) { h_.onSos(s); }
-  void onSosAck(uint32_t responder, uint16_t seq) { h_.onSosAck(responder, seq); }
+  void onSosAck(uint32_t responder, uint16_t seq, uint8_t proof) { h_.onSosAck(responder, seq, proof); }
   void onSosCancelled(uint32_t src, uint16_t seq, bool verified) { h_.onSosCancelled(src, seq, verified); }
   void onPeerIdent(uint32_t id, const std::string& name, bool firstSeen) { h_.onPeerIdent(id, name, firstSeen); }
   void onKeyChange(uint32_t id, const uint8_t edPub[32], const std::string& name) {

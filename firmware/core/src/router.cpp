@@ -14,6 +14,7 @@ namespace {
 constexpr uint64_t kSeenLifetimeMs = 3600 * 1000;
 constexpr uint64_t kNbFreshMs = 20 * 60 * 1000;
 constexpr uint32_t kJitterMs = 120;
+constexpr uint32_t kMsgIdBlock = 128;   // msg_ids saved ahead per write (DESIGN §9.1)
 constexpr uint64_t kTickMs = 30 * 1000;
 constexpr size_t kLocCapacity = 512;
 constexpr size_t kGossipEntries = 3;
@@ -42,6 +43,13 @@ constexpr uint8_t kSeekTokens = 3;              // burst across episodes...
 constexpr uint64_t kSeekRefillMs = 15 * 60 * 1000;   // ...refilled one per this
 constexpr double kSeekStillM = 20;              // moved more between checks: still walking
 constexpr uint32_t kSeekAnswerMaxMs = 8000;     // cap on the answer jitter window
+constexpr uint32_t kIdentReplyMaxMs = 1000;     // an asked node answers within 0.1 s to this
+constexpr uint32_t kIdentAskMaxMs = 5000;       // a node lacking our key asks 0.5 s to this after our beacon
+constexpr size_t kIdentBytes = 120;             // an IDENT on the air
+constexpr uint32_t kAnswerHoldMaxMs = 10000;    // an offer waits for answers at most this long
+constexpr uint32_t kAnswerTurnMs = 150;         // a receiver's processing before it answers
+constexpr size_t kMaxAckBytes = 48;             // an ACK with a MAC and a position is 44 B
+constexpr uint32_t kBeaconAnswerMaxMs = 2000;   // a neighbor answers our beacon within 0.2 s to this
 constexpr uint64_t kIdentAskGapMs = 10 * 60 * 1000;   // ask one neighbor at most this often
 constexpr uint64_t kIdentReplyGapMs = 15 * 1000;      // our IDENTs are at least this far apart
 constexpr uint64_t kIdentRepeatMs = 16 * 1000;        // an announcement goes out twice, this far apart
@@ -52,6 +60,11 @@ constexpr size_t kSosHeader = 4;      // seq (2), accuracy, battery
 constexpr size_t kOfferedCapacity = 32;
 constexpr uint64_t kSosReofferMs = 15 * 60 * 1000;   // to a neighbor met again
 constexpr uint64_t kSosRetryMs = 60 * 1000;   // first re-offer to a known neighbor still lacking it
+constexpr uint64_t kSosRetryWeakMs = 15 * 1000;   // re-check soon after an offer on a weak link
+constexpr uint64_t kSosRetryBetterMs = 3 * 1000;  // re-offer once the link is clearly better
+constexpr uint8_t kSosQuickMax = 2;               // at most this many quick re-checks per neighbor
+constexpr int kSosWeakMarginDb = 10;              // a beacon this close to the floor: the link is weak
+constexpr int kSosBetterDb = 6;                   // a lacking beacon this much stronger: offer again
 constexpr uint8_t kSosRetryMax = 4;           // probes after an offer: 60, 120, 240, 480 s
 constexpr size_t kSosProbeCapacity = 8;
 constexpr uint64_t kSosRelayGapMs = 15 * 60 * 1000;   // re-flood a superseding seq at most this often
@@ -147,7 +160,30 @@ bool seqNewer(uint16_t a, uint16_t b) { return static_cast<int16_t>(a - b) > 0; 
 Router::Router(const Config& cfg, RadioPort& radio, AppPort& app)
     : cfg_(cfg), radio_(radio), app_(app),
       rng_(cfg.rngSeed ? cfg.rngSeed : (0xA5A5ull << 32) ^ cfg.nodeId),
-      tokensMs_(cfg.budgetDepthMs) {}
+      tokensMs_(cfg.budgetDepthMs) {
+  nextMsgId_ = cfg.msgIdStart ? cfg.msgIdStart : (rng_.next() & 0x7FFFFFFFu) | 1;
+  msgIdReserved_ = nextMsgId_;   // the first send saves a mark
+}
+
+// The next msg_id for a sealed DATA frame, or 0 if none may be used. The
+// nonce is src || msg_id || 0 (packet.h), so msg_id must never repeat for one
+// source: it counts up, and a block of ids is saved as used before the first
+// of them goes out, so a restart continues past every id it may have sent.
+uint32_t Router::takeMsgId() {
+  if (nextMsgId_ == 0) return 0;
+  if (nextMsgId_ >= msgIdReserved_) {
+    uint64_t lim = static_cast<uint64_t>(nextMsgId_) + kMsgIdBlock;
+    uint32_t limit = lim > 0xFFFFFFFFull ? 0xFFFFFFFFu : static_cast<uint32_t>(lim);
+    if (cfg_.saveMsgIdLimit && !cfg_.saveMsgIdLimit(limit)) {
+      ++stats_.msgIdSaveFail;
+      return 0;
+    }
+    msgIdReserved_ = limit;
+  }
+  uint32_t id = nextMsgId_;
+  nextMsgId_ = id == 0xFFFFFFFEu ? 0 : id + 1;   // 0xFFFFFFFF is the mark's ceiling, never an id
+  return id;
+}
 
 Router::~Router() {
   wipe(idKey_.data(), idKey_.size());
@@ -279,10 +315,44 @@ bool Router::setPeerName(uint32_t id, const std::string& name) {
   return true;
 }
 
-bool Router::openData(const Packet& p, std::vector<uint8_t>& plain) {
+// `key`, if given, is set to the key that opened it: receipts are MACed under it.
+bool Router::openData(const Packet& p, std::vector<uint8_t>& plain, const uint8_t** key) {
   auto pr = peers_.find(p.src);
-  if (pr != peers_.end() && aeadOpen(p, pr->second.dm.data(), plain)) return true;
-  return haveChanKey_ && aeadOpen(p, chanKey_.data(), plain);
+  if (pr != peers_.end() && aeadOpen(p, pr->second.dm.data(), plain)) {
+    if (key) *key = pr->second.dm.data();
+    return true;
+  }
+  if (!haveChanKey_ || !aeadOpen(p, chanKey_.data(), plain)) return false;
+  if (key) *key = chanKey_.data();
+  return true;
+}
+
+// How a receipt from `acker` for our message `msgId` is proven (DESIGN §9.1.2),
+// or -1 to drop it. `mac`: its 8-byte receipt MAC, null when it carries none.
+int Router::receiptProof(uint32_t acker, uint32_t msgId, const uint8_t* mac) {
+  auto pr = peers_.find(acker);
+  if (mac) {
+    if (pr != peers_.end() && ackMacCheck(pr->second.dm.data(), acker, cfg_.nodeId, msgId, mac)) {
+      pr->second.ackMac = true;   // revision 2: from now on its receipts must carry one
+      return kProofFull;
+    }
+    if (haveChanKey_ && ackMacCheck(chanKey_.data(), acker, cfg_.nodeId, msgId, mac)) return kProofPartial;
+    return -1;
+  }
+  // No MAC: an older node, or a forger stripping it. Accepted only while
+  // neither the config nor this peer's history says it should have one.
+  if (cfg_.requireAckMac || (pr != peers_.end() && pr->second.ackMac)) return -1;
+  return kProofNone;
+}
+
+// Our message `k` reached `dst`: reported once, and once more if a better
+// proof follows (an older node's link ack, then a MACed end-to-end ack).
+void Router::reportDelivered(const Key& k, uint32_t dst, uint8_t proof) {
+  Seen& ds = seen_[k];
+  if (ds.acked && proof <= ds.proof) return;
+  ds.acked = true;
+  ds.proof = proof;
+  app_.onDelivered(dst, k.mid, proof);
 }
 
 // ------------------------------------------------------------------ inputs --
@@ -366,7 +436,8 @@ uint32_t Router::send(uint32_t dst, const std::vector<uint8_t>& payload, uint64_
   p.type = PType::Data;
   p.src = cfg_.nodeId;
   p.dst = dst;
-  p.msgId = rng_.next() | 1;
+  p.msgId = takeMsgId();
+  if (!p.msgId) return 0;
   p.hopsLeft = cfg_.hopLimit;
   p.payload = payload;
   if (havePos_) {
@@ -409,7 +480,7 @@ uint32_t Router::send(uint32_t dst, const std::vector<uint8_t>& payload, uint64_
   return p.msgId;
 }
 
-void Router::onReceive(const uint8_t* buf, size_t len, float rssi, uint64_t now) {
+void Router::onReceive(const uint8_t* buf, size_t len, float rssi, float snrDb, uint64_t now) {
   heardAirMs_ += airtimeMs(cfg_.phy, len);
   Packet p;
   if (!decode(buf, len, p)) {
@@ -420,6 +491,7 @@ void Router::onReceive(const uint8_t* buf, size_t len, float rssi, uint64_t now)
   if (p.prevHop == me16() && p.src == cfg_.nodeId && p.type == PType::Beacon) return;
   rxDbm_ = static_cast<int>(rssi < -200.f ? -200.f : rssi > 50.f ? 50.f : rssi + (rssi < 0 ? -0.5f : 0.5f));
   lastDbm_ = rxDbm_, lastMs_ = now, heardAny_ = true;
+  rxSnrQ_ = diag::snrQuarterDb(snrDb);
   rxHopsLeft_ = p.hopsLeft;
   struct InRx {
     bool& f;
@@ -429,6 +501,14 @@ void Router::onReceive(const uint8_t* buf, size_t len, float rssi, uint64_t now)
   if (p.hasSrcPos && p.srcAge != 0xFF && p.src != cfg_.nodeId) {
     uint64_t age = ageDecode(p.srcAge) * 1000ull;
     learn(p.src, p.srcPos, now > age ? now - age : 0);
+  }
+  if (p.type == PType::Data || p.type == PType::Ack) {
+    // its next hop or destination answers at once, and a geo relay may pass
+    // it on after its contention jitter: some may be out of our hearing, so
+    // an SOS offer waits (now is about when the frame ended)
+    const uint64_t dur = airtimeMs(cfg_.phy, len);
+    const uint64_t ack = kAnswerTurnMs + 2ull * airtimeMs(cfg_.phy, kMaxAckBytes);
+    answersEnd_ = std::max(answersEnd_, now + std::max<uint64_t>(ack, 3 * dur + kJitterMs));
   }
   switch (p.type) {
     case PType::Beacon:
@@ -572,6 +652,7 @@ void Router::serviceMac(uint64_t now) {
   TxPtr best;
   for (auto& t : txq_) {
     if (t->readyAt > now) continue;
+    if (t->waitAnswers && now < answersEnd_ && now < t->readyAt + kAnswerHoldMaxMs) continue;
     if (!best || t->pkt.prio > best->pkt.prio ||
         (t->pkt.prio == best->pkt.prio && t->seq < best->seq))
       best = t;
@@ -601,8 +682,21 @@ void Router::serviceMac(uint64_t now) {
   txq_.erase(std::find(txq_.begin(), txq_.end(), best));
   if (radio_.transmit(buf, len)) {
     best->sent = true;
+    best->sentAt = now;
     ++stats_.tx;
     stats_.airMs += dur;
+    if (best->pkt.type == PType::Data || best->pkt.type == PType::Ack) {
+      // Who answers: the next hop or destination at once (LINK_ACK, ACK), and
+      // a geo relay after its contention jitter (up to 2 airtimes + jitter),
+      // for one more airtime. Some may be out of our hearing.
+      const uint64_t ack = dur + kAnswerTurnMs + 2ull * airtimeMs(cfg_.phy, kMaxAckBytes);
+      const uint64_t relay = 4ull * dur + kJitterMs;
+      answersEnd_ = std::max(answersEnd_, now + std::max(ack, relay));
+    } else if (best->pkt.type == PType::Ident && best->pkt.dst != kBroadcast) {
+      // an ask: the node answers with its IDENT 0.1-1 s after hearing it (onIdent)
+      answersEnd_ =
+          std::max<uint64_t>(answersEnd_, now + dur + kIdentReplyMaxMs + airtimeMs(cfg_.phy, len) + kJitterMs);
+    }
   } else {
     // The queue entry has already been removed. Mark the failed attempt
     // cancelled so a retained SOS offer pointer cannot indefinitely block
@@ -760,7 +854,9 @@ void Router::implicitAck(const Key& k) {
   store_.erase(k);
 }
 
-void Router::sendLinkAck(const Key& k, uint16_t to, uint64_t now) {
+// macKey: we are the frame's destination and opened it with this key; the link
+// ack then carries the receipt MAC, as it may be the sender's only receipt.
+void Router::sendLinkAck(const Key& k, uint16_t to, uint64_t now, const uint8_t* macKey) {
   Packet p;
   p.type = PType::LinkAck;
   p.mode = Mode::Unicast;
@@ -772,6 +868,11 @@ void Router::sendLinkAck(const Key& k, uint16_t to, uint64_t now) {
   p.nextHop = to;
   p.payload.push_back(k.type);
   put32(p.payload, k.src);
+  if (macKey) {
+    uint8_t mac[kAckMacSize];
+    ackMac(macKey, cfg_.nodeId, k.src, k.mid, mac);
+    p.payload.insert(p.payload.end(), mac, mac + kAckMacSize);
+  }
   enqueue(p, false, now);
 }
 
@@ -875,6 +976,11 @@ void Router::unicast(const Packet& f, uint16_t nh, int copies, uint64_t now) {
 // ---------------------------------------------------------------- receive --
 
 void Router::onBeacon(const Packet& p, uint64_t now) {
+  // The sender's other neighbors may answer this beacon within 0.2-2 s, and
+  // some may not hear us: an SOS offer (often prompted by this very beacon)
+  // waits until they are done.
+  answersEnd_ =
+      std::max<uint64_t>(answersEnd_, now + kBeaconAnswerMaxMs + airtimeMs(cfg_.phy, kMaxBeaconBytes) + kJitterMs);
   // A beacon without a position (the sender has no fix) still makes it a
   // neighbor: it can take direct messages, though not geographic forwarding.
   auto old = nb_.find(p.src);
@@ -901,7 +1007,7 @@ void Router::onBeacon(const Packet& p, uint64_t now) {
     for (int i = 0; i < 8; ++i) theirs |= static_cast<uint64_t>(bloom[i]) << (8 * i);
   bool ahead = bloom && sos_.empty() && theirs != answered;
   if ((carrier && (isNew || ahead)) || (p.nextHop && p.nextHop == me16())) {
-    beaconSoonAt_ = now + rng_.range(200, 2000);
+    beaconSoonAt_ = now + rng_.range(200, kBeaconAnswerMaxMs);
     answered = theirs;
   }
   seekHeard_ = true;
@@ -996,14 +1102,22 @@ void Router::onLinkAck(const Packet& p, uint64_t now) {
   uni_.erase(u);
   auto se = store_.find(k);
   if (toDst) {
-    if (se != store_.end()) store_.erase(se);
-    Seen& ds = seen_[k];
-    const bool first = !ds.acked;
-    ds.acked = true;
     // Handed straight to the destination (no position to route on, or it was
-    // a neighbor): its link ack is the receipt, as the end-to-end ack that
-    // follows finds the message already acked.
-    if (first && k.type == static_cast<uint8_t>(PType::Data) && k.src == cfg_.nodeId) app_.onDelivered(dst, k.mid);
+    // a neighbor): its link ack is the receipt. For our own message it must
+    // prove itself like an end-to-end ack, or the copy stays in the store.
+    if (k.type == static_cast<uint8_t>(PType::Data) && k.src == cfg_.nodeId) {
+      const bool hasMac = p.payload.size() >= 5 + kAckMacSize;
+      int proof = receiptProof(dst, k.mid, hasMac ? p.payload.data() + 5 : nullptr);
+      if (proof < 0) {
+        ++stats_.ackForged;
+        return;
+      }
+      if (se != store_.end()) store_.erase(se);
+      reportDelivered(k, dst, static_cast<uint8_t>(proof));
+      return;
+    }
+    if (se != store_.end()) store_.erase(se);
+    seen_[k].acked = true;
   } else if (se != store_.end()) {
     se->second.copies -= given;
     if (se->second.copies < 1) store_.erase(se);
@@ -1012,14 +1126,18 @@ void Router::onLinkAck(const Packet& p, uint64_t now) {
 
 void Router::onAck(const Packet& p, uint64_t now) {
   Key dkey{static_cast<uint8_t>(PType::Data), p.dst, p.msgId};
-  Seen& ds = seen_[dkey];
-  bool first = !ds.acked;
-  ds.acked = true;
-  ds.t = now;
-  implicitAck(dkey);
   Key akey = keyOf(p);
   if (p.dst == cfg_.nodeId) {
-    if (first) app_.onDelivered(p.src, p.msgId);
+    // Our message's receipt: checked before anything changes, so a forged ack
+    // neither reports delivery nor stops our own retries (DESIGN §9.1.2).
+    int proof = receiptProof(p.src, p.msgId, p.payload.size() >= kAckMacSize ? p.payload.data() : nullptr);
+    if (proof < 0) {
+      ++stats_.ackForged;
+      return;
+    }
+    seen_[dkey].t = now;
+    implicitAck(dkey);
+    reportDelivered(dkey, p.src, static_cast<uint8_t>(proof));
     Seen& as = seen_[akey];
     as.t = now;
     if (now - as.lackT > 5000) {
@@ -1028,6 +1146,11 @@ void Router::onAck(const Packet& p, uint64_t now) {
     }
     return;
   }
+  // Relays hold no key to check the MAC: they purge their copies on any ack.
+  Seen& ds = seen_[dkey];
+  ds.acked = true;
+  ds.t = now;
+  implicitAck(dkey);
   auto s = seen_.find(akey);
   if (s != seen_.end()) {
     overheard(akey, p, now);
@@ -1046,7 +1169,8 @@ void Router::onData(const Packet& p, float rssi, uint64_t now) {
   Key k = keyOf(p);
   if (p.dst == cfg_.nodeId) {
     std::vector<uint8_t> plain;
-    if (p.encrypted ? !openData(p, plain) : cfg_.requireEncryption) {
+    const uint8_t* key = nullptr;   // the receipts' MAC key; none for plaintext
+    if (p.encrypted ? !openData(p, plain, &key) : cfg_.requireEncryption) {
       ++stats_.rxAuthFail;   // no seen_ entry: a forgery must not block the real frame
       return;
     }
@@ -1057,7 +1181,7 @@ void Router::onData(const Packet& p, float rssi, uint64_t now) {
       ++stats_.delivered;
       app_.onMessage(p.src, p.msgId, p.encrypted ? plain : p.payload);
     }
-    if (p.mode == Mode::Unicast) sendLinkAck(k, p.prevHop, now);
+    if (p.mode == Mode::Unicast) sendLinkAck(k, p.prevHop, now, key);
     if (now - s.ackSentT > 10000 || s.ackSentT == 0) {
       s.ackSentT = now;
       Packet a;
@@ -1066,6 +1190,10 @@ void Router::onData(const Packet& p, float rssi, uint64_t now) {
       a.dst = p.src;
       a.msgId = p.msgId;
       a.hopsLeft = cfg_.hopLimit;
+      if (key) {   // revision 2 receipt MAC; older nodes ignore the payload
+        a.payload.resize(kAckMacSize);
+        ackMac(key, cfg_.nodeId, p.src, p.msgId, a.payload.data());
+      }
       if (p.hasSrcPos) {
         a.hasDstPos = true;
         a.dstPos = p.srcPos;
@@ -1080,7 +1208,7 @@ void Router::onData(const Packet& p, float rssi, uint64_t now) {
       else if (direct)
         unicast(a, shortId(p.src), 1, now);   // no position on one side: the sender is a neighbor, hand it over
       else if (p.mode != Mode::Unicast)
-        sendLinkAck(k, p.prevHop, now);   // no way to route an ack: at least stop the last hop
+        sendLinkAck(k, p.prevHop, now, key);   // no way to route an ack: at least stop the last hop
     }
     return;
   }
@@ -1153,7 +1281,8 @@ uint32_t Router::sendChannel(uint32_t chanId, const std::vector<uint8_t>& payloa
   p.mode = Mode::ScopedFlood;
   p.src = cfg_.nodeId;
   p.dst = kBroadcast;
-  p.msgId = rng_.next() | 1;
+  p.msgId = takeMsgId();
+  if (!p.msgId) return 0;
   p.hopsLeft = cfg_.channelHops;
   p.prevHop = me16();
   p.payload = payload;
@@ -1421,6 +1550,15 @@ void Router::sendBeacon(uint64_t now, uint16_t to, bool seek) {
   }
   enqueue(b, true, now);
   lastBeaconT_ = now;
+  {   // our beacon's airtime, the answer jitter, then the last answer's airtime
+    const uint32_t unit = airtimeMs(cfg_.phy, kMaxBeaconBytes);
+    const uint64_t window =
+        seek ? std::min<uint64_t>(kSeekAnswerMaxMs, 2ull * unit * (neighborCount(now) + 2)) + 200 : kBeaconAnswerMaxMs;
+    beaconAnswersEnd_ = now + 2ull * unit + window + kJitterMs;
+    // and a neighbor lacking our key asks for our IDENT 0.5-5 s after it (wantIdent)
+    beaconAnswersEnd_ = std::max<uint64_t>(beaconAnswersEnd_,
+                                           now + unit + kIdentAskMaxMs + airtimeMs(cfg_.phy, kIdentBytes) + kJitterMs);
+  }
   lastBeaconPos_ = pos_;
   beaconed_ = true;
 }
@@ -1665,6 +1803,14 @@ bool Router::ackSos(uint32_t sosSrc, uint64_t now) {
   a.hopsLeft = cfg_.hopLimit;
   a.prevHop = me16();
   a.payload = {static_cast<uint8_t>(it->second.seq & 0xFF), static_cast<uint8_t>(it->second.seq >> 8)};
+  if (haveSigKey_ && identBody_.size() >= kKeySize) {
+    // revision 2: signed, with our key, so the source can check it without
+    // having heard our IDENT (DESIGN §9.1.2). 2 + 64 + 32 bytes: a 121-byte frame.
+    uint8_t sig[kSigSize];
+    sosAckSign(sigSeed_.data(), cfg_.nodeId, sosSrc, it->second.seq, sig);
+    a.payload.insert(a.payload.end(), sig, sig + kSigSize);
+    a.payload.insert(a.payload.end(), identBody_.begin(), identBody_.begin() + kKeySize);
+  }
   seen_[keyOf(a)].t = now;
   enqueue(a, true, now);
   sosAckRepeat_[sosSrc] = {a, it->second.seq, now + kSosAckRepeatMs + rng_.range(0, kSosAckRepeatJitterMs),
@@ -1698,11 +1844,36 @@ void Router::onSosAck(const Packet& p, uint64_t now) {
   if (p.payload.size() < 2) return;
   Key k = keyOf(p);
   if (seen_.count(k)) return;
-  seen_[k].t = now;
   if (p.dst == cfg_.nodeId) {
-    app_.onSosAck(p.src, static_cast<uint16_t>(p.payload[0] | (p.payload[1] << 8)));
+    const uint16_t seq = static_cast<uint16_t>(p.payload[0] | (p.payload[1] << 8));
+    uint8_t proof = kProofNone;   // an older node's ack: shown, marked unverified
+    if (p.payload.size() >= 2 + kSigSize + kKeySize) {
+      const uint8_t* sig = p.payload.data() + 2;
+      const uint8_t* pub = sig + kSigSize;
+      bool known = false, ok = nodeIdOf(pub) == p.src;
+      auto pr = peers_.find(p.src);
+      if (ok && pr != peers_.end()) {
+        // a node we hold a key for must sign with that key
+        if (pr->second.hasEdPub) {
+          ok = std::memcmp(pr->second.edPub.data(), pub, kKeySize) == 0;
+        } else {
+          uint8_t x[kKeySize];
+          ed25519ToX25519(pub, x);
+          ok = std::memcmp(pr->second.xPub.data(), x, kKeySize) == 0;
+        }
+        known = ok;
+      }
+      if (!ok || !sosAckCheck(pub, p.src, cfg_.nodeId, seq, sig)) {
+        ++stats_.sosAckForged;   // no seen_ entry: a forgery must not block the real ack
+        return;
+      }
+      proof = known ? kProofFull : kProofPartial;
+    }
+    seen_[k].t = now;
+    app_.onSosAck(p.src, seq, proof);
     return;
   }
+  seen_[k].t = now;
   if (p.hopsLeft == 0) return;
   Packet g = p;
   g.hopsLeft = p.hopsLeft - 1;
@@ -1711,11 +1882,19 @@ void Router::onSosAck(const Packet& p, uint64_t now) {
   t->readyAt = now + rng_.range(0, 2 * airtimeMs(cfg_.phy, encodedSize(g)) + kJitterMs);
 }
 
+double Router::rxMarginDb() const {
+  // LoRa demodulates down to about -2.5 dB per SF step below 0 dB SNR at SF4
+  // (SF7 -7.5, SF9 -12.5, SF12 -20); without an SNR, RSSI over the sensitivity
+  if (rxSnrQ_ != diag::kSnrUnknown) return rxSnrQ_ / 4.0 + 2.5 * (cfg_.phy.sf - 4);
+  return rxDbm_ - cfg_.phy.sensitivityDbm;
+}
+
 // Offer every SOS we hold that `bloom` (a neighbor's beacon filter) lacks.
 // known = false: a new neighbor, offered at most every kSosReofferMs. known =
 // true: one heard within kNbFreshMs that carries no SOS, so an earlier offer
 // was lost or it never got one: re-offered after sosRetryGap (and not within
-// kSosRetryMs of hearing the seq, while the flood may still reach it). probe:
+// kSosRetryMs of hearing the seq, while the flood may still reach it), or
+// sooner on a weak or improved link (kSosQuickMax quick re-checks). probe:
 // each offer, or offer held back, schedules a beacon with next_hop = it so that
 // its Bloom filter comes back without waiting up to 15 min for its next beacon.
 // Returns false if it lacks nothing we hold.
@@ -1723,6 +1902,19 @@ void Router::onSosAck(const Packet& p, uint64_t now) {
 bool Router::offerSos(uint32_t nbId, const uint8_t* bloom, bool known, bool probe, uint64_t now) {
   uint16_t nb16 = shortId(nbId);
   bool lacks = false;
+  // A beacon decoded just above the floor most likely rode a lucky fade, and
+  // the offer back over the same link is likely lost (DESIGN §8). It still
+  // goes out, but the neighbor is re-checked after 15 s instead of 60 s, when
+  // a walking carrier is likely in better range. And a beacon that still
+  // lacks the seq is proof the last offer was lost: when it is clearly
+  // stronger than the beacon that offer was made on, offer again at once.
+  // Both are quick re-checks, at most kSosQuickMax per neighbor, so a link
+  // that stays at the edge isn't hammered.
+  const int margin = nbId && inRx_ ? static_cast<int>(std::lround(std::clamp(rxMarginDb(), -100.0, 100.0))) : 127;
+  auto weakAt = [](const SosEntry::Offered& o) { return o.marginDb < kSosWeakMarginDb; };
+  auto gapOf = [&](const SosEntry::Offered& o) {
+    return weakAt(o) && o.quick < kSosQuickMax ? kSosRetryWeakMs : sosRetryGap(o.tries);
+  };
   for (auto& [src, e] : sos_) {
     if (src == nbId) continue;                                   // its own SOS
     auto o = e.offered.find(nb16);
@@ -1731,16 +1923,35 @@ bool Router::offerSos(uint32_t nbId, const uint8_t* bloom, bool known, bool prob
       continue;
     }
     lacks = true;
-    uint8_t tries = 0;
+    uint8_t tries = 0, quick = 0;
     uint64_t readyAt = now;
+    uint64_t jitter = kSosRetryMs / 4;
+    const bool pendingHere = e.offer && !e.offer->sent && !e.offer->cancelled && e.offer->pkt.nextHop == nb16;
+    bool quickGap = false;
     if (o != e.offered.end()) {
-      readyAt = o->second.t + (known ? sosRetryGap(o->second.tries) : kSosReofferMs);
-      if (known) tries = static_cast<uint8_t>(std::min<int>(o->second.tries + 1, 255));
+      const SosEntry::Offered& prev = o->second;
+      const bool better = known && !pendingHere && margin != 127 && prev.marginDb != 127 &&
+                          margin >= prev.marginDb + kSosBetterDb && prev.quick < kSosQuickMax;
+      quickGap = known && prev.quick < kSosQuickMax && (better || weakAt(prev));
+      const uint64_t gap = better ? kSosRetryBetterMs : gapOf(prev);
+      readyAt = prev.t + (known ? gap : kSosReofferMs);
+      if (better && e.offer && e.offer->sent && e.offer->pkt.nextHop == nb16)   // a beacon that
+        readyAt = std::max(readyAt, e.offer->sentAt + kSosRetryBetterMs);       // crossed it proves nothing
+      jitter = gap / 4;
+      quick = prev.quick;
+      if (quickGap) {   // a quick re-check is not one of the kSosRetryMax re-offers
+        ++quick;
+        tries = prev.tries;
+      } else if (known) {
+        tries = static_cast<uint8_t>(std::min<int>(prev.tries + 1, 255));
+      }
     }
-    if (known) readyAt = std::max(readyAt, e.heardMs + kSosRetryMs);   // our own flood may still reach it
+    // our own flood may still reach it; not for a quick re-check, where the
+    // neighbor's beacon showed it didn't (and at worst it drops a duplicate)
+    if (known && !quickGap) readyAt = std::max(readyAt, e.heardMs + kSosRetryMs);
     if (now < readyAt) {
       // held back: make sure its Bloom filter comes back once we may offer
-      if (probe && known && tries <= kSosRetryMax) probeSos(nb16, readyAt, kSosRetryMs / 4);
+      if (probe && known && tries <= kSosRetryMax) probeSos(nb16, readyAt, jitter);
       continue;
     }
     if (e.offer && !e.offer->sent && !e.offer->cancelled && e.offer->pkt.nextHop != nb16) {
@@ -1754,20 +1965,21 @@ bool Router::offerSos(uint32_t nbId, const uint8_t* bloom, bool known, bool prob
                                      [](auto& a, auto& b) { return a.second.t < b.second.t; });
       e.offered.erase(oldest);
     }
+    const SosEntry::Offered rec{now, tries, static_cast<int8_t>(std::min(margin, 127)), quick};
+    const uint64_t next = gapOf(rec);
     // Do not record an offer for this neighbor when the queued frame targets
     // someone else: it has not actually been offered to this recipient.
     if (e.offer && !e.offer->sent && !e.offer->cancelled) {
       if (e.offer->pkt.nextHop == nb16) {
-        e.offered[nb16] = {now, tries};
-        if (probe && tries < kSosRetryMax)
-          probeSos(nb16, now + sosRetryGap(tries), sosRetryGap(tries) / 4);
+        e.offered[nb16] = rec;
+        if (probe && tries < kSosRetryMax) probeSos(nb16, now + next, next / 4);
       } else if (probe) {
         probeSos(nb16, now + kSosRetryMs, kSosRetryMs / 4);
       }
       continue;
     }
-    e.offered[nb16] = {now, tries};
-    if (probe && tries < kSosRetryMax) probeSos(nb16, now + sosRetryGap(tries), sosRetryGap(tries) / 4);
+    e.offered[nb16] = rec;
+    if (probe && tries < kSosRetryMax) probeSos(nb16, now + next, next / 4);
     // an offer starts a fresh scoped flood in the neighbor's partition; nodes
     // that already hold this seq drop it, so it only spreads where it is new
     Packet g = e.pkt;
@@ -1777,6 +1989,15 @@ bool Router::offerSos(uint32_t nbId, const uint8_t* bloom, bool known, bool prob
     // jittered: when several holders meet the same newcomer, one offer suffices
     e.offer = enqueue(g, false, now);
     e.offer->readyAt = now + rng_.range(0, 2 * airtimeMs(cfg_.phy, encodedSize(g)) + kJitterMs);
+    // Likewise answers to a DATA or ACK we send before the offer goes out
+    // (serviceMac): a DM's destination we hear may sit next to a neighbor we
+    // can't, and its ACK would collide with the offer there.
+    e.offer->waitAnswers = true;
+    // An offer usually follows a neighbor's answer to our beacon, and other
+    // neighbors may still be answering it, some out of our hearing (hidden
+    // terminals): an offer sent then collides with their answers at the very
+    // node it is for. Wait until the answers are done (DESIGN §8).
+    if (beaconed_ && beaconAnswersEnd_ > e.offer->readyAt) e.offer->readyAt = beaconAnswersEnd_ + rng_.range(0, kJitterMs);
     ++stats_.sosTx;
   }
   return lacks;
@@ -1858,7 +2079,7 @@ void Router::wantIdent(uint32_t id, uint64_t now) {
   if (identWant_.size() >= kIdentWantCapacity) return;
   auto a = identAsked_.find(id);
   if (a != identAsked_.end() && now - a->second < kIdentAskGapMs) return;
-  identWant_[id] = now + rng_.range(500, 5000);
+  identWant_[id] = now + rng_.range(500, kIdentAskMaxMs);
 }
 
 // dst = broadcast announces us; dst = a node asks it for its IDENT (and
@@ -1891,7 +2112,7 @@ void Router::onIdent(const Packet& p, uint64_t now) {
   ++stats_.identRx;
   if (p.dst == cfg_.nodeId && haveSigKey_ && !identReplyAt_) {
     // answer with a broadcast: every neighbor that lacks our key learns it too
-    uint64_t at = now + rng_.range(100, 1000);
+    uint64_t at = now + rng_.range(100, kIdentReplyMaxMs);
     if (identSent_) at = std::max(at, lastIdentT_ + kIdentReplyGapMs);
     identReplyAt_ = at;
   }
@@ -2031,6 +2252,7 @@ Router::TraceStart Router::traceroute(uint32_t node, uint8_t maxHops, uint64_t n
   if (traceOn_) return TraceStart::Busy;
   if (traceEver_ && now - lastTraceMs_ < kTraceGapMs) return TraceStart::TooSoon;
   diag::Trace t;
+  t.version = cfg_.traceV1 ? diag::kTraceV1 : diag::kTraceV2;
   t.kind = diag::Kind::Trace;
   t.token = rng_.next() | 1u;
   t.origin = cfg_.nodeId;
@@ -2103,11 +2325,12 @@ void Router::onTraceFrame(const Packet& p, uint64_t now) {
     return;
   }
   seen_[k].t = now;
-  const diag::TraceHop mine{cfg_.nodeId, diag::clampDbm(rxDbm_)};
+  const diag::TraceHop mine{cfg_.nodeId, diag::clampDbm(rxDbm_), t.version == diag::kTraceV2 ? rxSnrQ_ : diag::kSnrUnknown};
   if (out && t.target == cfg_.nodeId) {
     if (t.forward.size() >= diag::kMaxTraceHops) return;
     if (traceAnswered_ && now - lastTraceAnswerMs_ < kTraceAnswerGapMs) return;   // no amplification
     diag::Trace back;
+    back.version = t.version;   // answer in the probe's format: its origin may be older
     back.kind = diag::Kind::TraceBack;
     back.token = t.token;
     back.origin = t.origin;
@@ -2121,7 +2344,7 @@ void Router::onTraceFrame(const Packet& p, uint64_t now) {
     r.dst = t.origin;
     r.msgId = rng_.next() | 1u;
     // The way back may be a little longer than the way out.
-    r.hopsLeft = static_cast<uint8_t>(std::min<size_t>(diag::kMaxTraceBack, t.forward.size() + 2));
+    r.hopsLeft = static_cast<uint8_t>(std::min<size_t>(diag::maxTraceBack(t.version), t.forward.size() + 2));
     r.prevHop = me16();
     uint8_t b[kMaxFrame];
     const size_t n = diag::encodeTrace(back, b, sizeof b);
@@ -2140,16 +2363,16 @@ void Router::onTraceFrame(const Packet& p, uint64_t now) {
     TraceResult res;
     res.target = t.target;
     res.answered = true;
-    for (const auto& h : t.forward) res.forward.push_back({h.node, h.rssiDbm});
-    for (const auto& h : t.back) res.back.push_back({h.node, h.rssiDbm});
-    res.back.push_back({cfg_.nodeId, mine.rssiDbm});
+    for (const auto& h : t.forward) res.forward.push_back({h.node, h.rssiDbm, h.snrQdb});
+    for (const auto& h : t.back) res.back.push_back({h.node, h.rssiDbm, h.snrQdb});
+    res.back.push_back({cfg_.nodeId, mine.rssiDbm, mine.snrQdb});
     app_.onTrace(res);
     return;
   }
   if (t.origin == cfg_.nodeId || t.target == cfg_.nodeId) return;   // our own frame, relayed back to us
   if (p.hopsLeft == 0) return;
   // Leave room: a probe for the target's own record, an answer within its cap.
-  if (out ? t.forward.size() + 1 >= diag::kMaxTraceHops : t.back.size() >= diag::kMaxTraceBack) return;
+  if (out ? t.forward.size() + 1 >= diag::kMaxTraceHops : t.back.size() >= diag::maxTraceBack(t.version)) return;
   for (const auto& h : out ? t.forward : t.back)
     if (h.node == cfg_.nodeId) return;   // a loop
   if (!traceRelayAllowed(now)) return;

@@ -79,6 +79,18 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('pairing key: random per pairing (empty) or a fixed key', (tester) async {
+    tester.view.physicalSize = const Size(400, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await show(tester, boardSettings()..blePin = '');
+    expect(find.text('New random key for each pairing, shown on the node'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await show(tester, boardSettings());
+    expect(find.text('654321 (fixed)'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('button SOS stays off and locked where the board forbids it', (tester) async {
     tester.view.physicalSize = const Size(400, 2400);
     tester.view.devicePixelRatio = 1;

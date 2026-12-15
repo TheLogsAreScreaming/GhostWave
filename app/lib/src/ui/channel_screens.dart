@@ -9,7 +9,9 @@ import '../app/mesh_controller.dart';
 import '../app/preferences.dart';
 import '../app/providers.dart';
 import '../data/chat_export.dart';
+import '../data/message_groups.dart';
 import '../data/message_refs.dart';
+import '../data/message_split.dart';
 import '../data/models.dart';
 import '../link/contact_card.dart';
 import '../link/session.dart';
@@ -339,12 +341,16 @@ class _ChannelChatScreenState extends ConsumerState<ChannelChatScreen> with Thre
     final t = _text.text.trim();
     final max = _max;
     final reply = _replyTo;
-    if (t.isEmpty || utf8Length(_composed(t)) > max) return;
+    // a plain message may go in parts; a reply must fit one message
+    if (t.isEmpty ||
+        (reply == null ? splitMessage(t, max).length > kMaxMessageParts : utf8Length(_composed(t)) > max)) {
+      return;
+    }
     _text.clear();
     setState(() => _replyTo = null);
     final ctl = ref.read(meshProvider.notifier);
     if (reply == null) {
-      await ctl.sendChannelText(widget.channel, t);
+      await ctl.sendChannelMessage(widget.channel, t, max);
     } else {
       await ctl.sendChannelReply(widget.channel, reply.ref, t, max);
     }
@@ -448,23 +454,29 @@ class _ChannelChatScreenState extends ConsumerState<ChannelChatScreen> with Thre
       if (n > 0) ref.read(meshProvider.notifier).markChannelRead(widget.channel);
     });
     final online = ref.watch(sessionProvider) != null;
-    final msgs = mesh.channelMessages[widget.channel] ?? const <ChannelMessage>[];
+    // long messages arrive as parts; each row is one message, joined
+    final msgs = groupChannel(
+      mesh.channelMessages[widget.channel] ?? const <ChannelMessage>[],
+      now: ref.read(clockProvider)(),
+    );
     final joined = mesh.channels.containsKey(widget.channel);
     final bytes = utf8Length(_composed(_text.text.trim()));
     final max = _max;
-    final over = bytes > max;
+    final parts = bytes == 0 || _replyTo != null ? 1 : splitMessage(_text.text.trim(), max).length;
+    final over = _replyTo != null ? bytes > max : parts > kMaxMessageParts;
     final own = mesh.nodeId ?? 0;
     final view = ThreadView(
       [
-        for (final m in msgs)
+        for (final r in msgs)
           RefEntry(
-            sender: m.outgoing ? own : m.src,
-            msgId: m.msgId,
-            text: m.text,
-            countable: !(m.outgoing && m.state == MsgState.failed),
+            sender: r.first.outgoing ? own : r.first.src,
+            // a long message is known by its first part
+            msgId: (r.parts[1] ?? r.first).msgId,
+            text: r.text,
+            countable: !(r.first.outgoing && r.state == MsgState.failed),
           ),
       ],
-      [for (final m in msgs) m.outgoing ? 'You' : mesh.nameOf(m.src)],
+      [for (final r in msgs) r.first.outgoing ? 'You' : mesh.nameOf(r.first.src)],
       own,
     );
     final rows = view.visible;
@@ -510,7 +522,8 @@ class _ChannelChatScreenState extends ConsumerState<ChannelChatScreen> with Thre
                     itemCount: rows.length,
                     itemBuilder: (context, i) {
                       final row = rows[rows.length - 1 - i];
-                      final m = msgs[row];
+                      final r = msgs[row];
+                      final m = r.first;
                       final ref = view.refOf(row);
                       return MessageBubble(
                         key: keyFor(row),
@@ -529,19 +542,30 @@ class _ChannelChatScreenState extends ConsumerState<ChannelChatScreen> with Thre
                         outgoing: m.outgoing,
                         text: view.textOf(row),
                         at: m.at,
-                        state: m.state,
+                        state: r.state,
                         sender: m.outgoing ? null : mesh.nameOf(m.src),
-                        replayed: m.replayed,
-                        error: m.error,
+                        replayed: r.replayed,
+                        error: r.error,
                         receipts: false,
-                        rssiDbm: m.rssiDbm,
+                        rssiDbm: r.rssiDbm,
                         onShowOnMap: (p) {
                           final who = m.outgoing ? 'You wrote' : 'From ${mesh.nameOf(m.src)}';
                           this.ref.read(mapFocusProvider.notifier).show(p, '$who in #${widget.channel}');
                           Navigator.of(context).popUntil((r) => r.isFirst);
                         },
-                        onRetry: m.outgoing && m.state == MsgState.failed ? () => unawaited(ctl.retryChannel(m)) : null,
-                        onDelete: () => ctl.deleteChannelMessage(m),
+                        // only the parts that failed go again
+                        onRetry: m.outgoing && r.state == MsgState.failed
+                            ? () {
+                                for (final p in r.parts.values) {
+                                  if (p.state == MsgState.failed) unawaited(ctl.retryChannel(p));
+                                }
+                              }
+                            : null,
+                        onDelete: () {
+                          for (final p in r.parts.values) {
+                            ctl.deleteChannelMessage(p);
+                          }
+                        },
                       );
                     },
                   ),
@@ -578,9 +602,13 @@ class _ChannelChatScreenState extends ConsumerState<ChannelChatScreen> with Thre
                           borderRadius: BorderRadius.circular(GwRadius.lg),
                           borderSide: BorderSide(color: GwColors.accent, width: 1.5),
                         ),
-                        counterText: '$bytes / $max bytes',
+                        counterText: parts > 1 ? '$bytes bytes · sent as $parts parts' : '$bytes / $max bytes',
                         counterStyle: TextStyle(color: over ? scheme.error : null),
-                        errorText: over ? 'Too long: ${bytes - max} bytes over' : null,
+                        errorText: !over
+                            ? null
+                            : _replyTo != null
+                            ? 'Too long for a reply: ${bytes - max} bytes over'
+                            : 'Too long: more than $kMaxMessageParts parts',
                       ),
                     ),
                   ),

@@ -22,6 +22,9 @@ struct ChannelModel {
   float sensitivityDbm = -129.0f;
   float captureDb = 6.0f;        // stronger frame survives a collision by this margin
   float interfFloorDbm = -135.0f;   // weaker than this: not even interference
+  // Thermal noise in 125 kHz plus a 6 dB noise figure (-174 + 51 + 6), for
+  // the SNR a receiver reports: -12 dB at the sensitivity limit.
+  float noiseDbm = -117.0f;
   float rxGainDb = 2.0f;
 };
 
@@ -47,16 +50,25 @@ class VirtualChannel {
 
   // A frame another node started sending at `nowMs`. `txDbm` is the sender's
   // EIRP (power plus antenna gain). Returns the received power in dBm, or a
-  // value below interfFloorDbm when the frame is ignored.
+  // value below interfFloorDbm when the frame is ignored. `txId` (0: unknown)
+  // names the transmitter: one radio sends one frame at a time, so a frame
+  // that seems to start before that radio's previous one ended only shows
+  // datagram delivery lag; the previous one is taken to have ended, never to
+  // collide with it.
   float onAir(const uint8_t* frame, size_t len, const Position& txPos, float txDbm,
-              const Position& myPos, uint64_t nowMs);
+              const Position& myPos, uint64_t nowMs, uint32_t txId = 0);
   // We start sending a frame of `len` bytes: anything on the air is lost.
   void onTransmit(size_t len, uint64_t nowMs);
   // True while any frame above sensitivity, or our own transmission, is on the air.
   bool busy(uint64_t nowMs) const;
   // Pops one frame whose airtime has ended and that survived. Returns its
   // length (0 if none ready) and fills `rssiDbm`.
-  size_t receive(uint8_t* out, size_t cap, float& rssiDbm, uint64_t nowMs);
+  // `snrDb` is the received power over the model's noise floor.
+  size_t receive(uint8_t* out, size_t cap, float& rssiDbm, float& snrDb, uint64_t nowMs);
+  size_t receive(uint8_t* out, size_t cap, float& rssiDbm, uint64_t nowMs) {
+    float snr;
+    return receive(out, cap, rssiDbm, snr, nowMs);
+  }
 
   const ChannelStats& stats() const { return stats_; }
 
@@ -65,6 +77,7 @@ class VirtualChannel {
     bool used = false;
     bool lost = false;
     bool decodable = false;
+    uint32_t txId = 0;
     uint64_t start = 0, end = 0;
     float powerDbm = 0;
     uint8_t len = 0;

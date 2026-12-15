@@ -13,7 +13,8 @@
 class HostRadio : public gw::RadioPort {
  public:
   // Fills `buf` with one received frame; returns its length, or 0 if none.
-  virtual size_t receive(uint8_t* buf, size_t cap, float& rssiDbm) = 0;
+  // `snrDb` gets the frame's SNR, or stays NaN when the radio gives none.
+  virtual size_t receive(uint8_t* buf, size_t cap, float& rssiDbm, float& snrDb) = 0;
   // Our current fix (the virtual radio stamps it on every frame).
   virtual void setPosition(const gw::Position& p) { (void)p; }
   // Extra line for the `stats` command.
@@ -34,7 +35,8 @@ struct UdpOptions {
   float txDbm = 24.0f;          // EIRP stamped on our frames (22 dBm + 2 dBi, as ghostsim)
   float rxGainDb = 2.0f;
   double fadeSigmaDb = 5.0;
-  bool log = false;             // print a line per frame heard
+  bool log = false;             // print a line per frame sent, heard and decoded
+  uint64_t chanSeed = 0;        // fading/collision random seed; 0 = from the clock (testing: --vseed)
 };
 
 // nullptr (after printing why) if the radio cannot be brought up.

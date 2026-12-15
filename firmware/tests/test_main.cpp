@@ -303,12 +303,17 @@ struct TestApp : AppPort {
     int n = 0;
     msgRelays.push_back(router && router->rxRelays(n) ? n : INT_MIN);
   }
-  void onDelivered(uint32_t, uint32_t mid) override {
+  std::vector<uint8_t> deliveredProof, sosAckProof;
+  void onDelivered(uint32_t, uint32_t mid, uint8_t proof) override {
     delivered.push_back(mid);
+    deliveredProof.push_back(proof);
     deliveredDbm.push_back(sig());
   }
   void onSos(const SosInfo& s) override { sos.push_back(s); }
-  void onSosAck(uint32_t who, uint16_t seq) override { sosAcks.push_back({who, seq}); }
+  void onSosAck(uint32_t who, uint16_t seq, uint8_t proof) override {
+    sosAcks.push_back({who, seq});
+    sosAckProof.push_back(proof);
+  }
   struct Cancel { uint32_t src; uint16_t seq; bool verified; };
   std::vector<Cancel> cancels;
   void onSosCancelled(uint32_t src, uint16_t seq, bool verified) override { cancels.push_back({src, seq, verified}); }
@@ -337,12 +342,17 @@ struct Medium {
   bool requireBeaconMac = false;
   bool allowPlaintextDm = true;   // most routing tests send without keys; see testNoPlaintextDm
   uint16_t chanRelayLimit = Config{}.chanRelayPerSourcePerMin;
+  bool snr = false;   // receivers also get an SNR (rssi over a -117 dBm floor)
+  std::function<void(Config&)> tweak;   // per-node config changes, before the router is made
   uint64_t now = 0;
   uint32_t txCount = 0;
   std::vector<uint8_t> txTypes;
   std::vector<std::vector<uint8_t>> frames;
+  std::vector<uint64_t> frameAt;   // when each of `frames` went out
   // returns true to lose a frame for every receiver (a collision at all of them)
   std::function<bool(int from, const uint8_t* buf, size_t len)> drop;
+  // rewrites a frame in flight (after drop): emulates an older node's frames
+  std::function<void(int from, std::vector<uint8_t>& frame)> mangle;
 
   SimNode& add(uint32_t id, double kmNorth, double kmEast = 0, bool responder = false) {
     auto n = std::make_unique<SimNode>();
@@ -357,6 +367,7 @@ struct Medium {
     c.allowPlaintextDm = allowPlaintextDm;
     c.chanRelayPerSourcePerMin = chanRelayLimit;
     applyBeaconTiming(beaconMinS, beaconMaxS, c);
+    if (tweak) tweak(c);
     n->router = std::make_unique<Router>(c, n->radio, n->app);
     n->app.router = n->router.get();
     n->pos = {45.0 + kmNorth * 0.0089932, -110.0 + kmEast * 0.0127, true};
@@ -376,13 +387,17 @@ struct Medium {
     ++txCount;
     txTypes.push_back(buf[0] & 0x1F);
     frames.emplace_back(buf, buf + len);
+    frameAt.push_back(now);
     if (drop && drop(from, buf, len)) return;
+    std::vector<uint8_t> f(buf, buf + len);
+    if (mangle) mangle(from, f);
     for (auto& n : nodes) {
       if (n->radio.idx == from) continue;
       double d = distanceM(nodes[from]->pos, n->pos);
       if (d > rangeM) continue;
       float rssi = static_cast<float>(-129 + 20 * (1 - d / rangeM));
-      n->router->onReceive(buf, len, rssi, now);
+      if (snr) n->router->onReceive(f.data(), f.size(), rssi, rssi + 117.f, now);
+      else n->router->onReceive(f.data(), f.size(), rssi, now);
     }
   }
   uint32_t count(PType t) const {
@@ -1093,6 +1108,72 @@ static void testTraceroute() {
         a.app.traces.back().back[0].node == 900);
 }
 
+// Traceroute version 2 (protocol 1.20): every hop's SNR, as the radio that
+// received the frame measured it. Version 1 probes from older origins are
+// still relayed and answered in version 1; no SNR is made up for a radio
+// that gave none.
+static void testTraceSnr() {
+  std::printf("router: traceroute SNR per hop (version 2) and version 1 interop\n");
+  {
+    Medium m;
+    m.snr = true;
+    for (int i = 0; i < 4; ++i) m.add(910 + i, 2.0 * i);
+    auto& a = *m.nodes[0];
+    m.run(5000);
+    m.frames.clear();
+    CHECK(a.router->traceroute(913, 0, m.now) == Router::TraceStart::Sent);
+    m.run(20000);
+    CHECK(a.app.traces.size() == 1 && a.app.traces[0].answered);
+    if (a.app.traces.size() == 1) {
+      const TraceResult& r = a.app.traces[0];
+      CHECK(r.forward.size() == 3 && r.back.size() == 3);
+      for (const auto* v : {&r.forward, &r.back})
+        for (const auto& h : *v) CHECK(h.rssiDbm == -125 && h.snrQdb == -32);   // -125 dBm over -117: -8 dB
+    }
+    bool sawV2 = false;
+    for (const auto& f : m.frames) {
+      Packet p;
+      if (decode(f.data(), f.size(), p) && p.type == PType::Diag && !p.payload.empty() && p.payload[1] >= 4)
+        sawV2 |= p.payload[0] == diag::kTraceV2;
+    }
+    CHECK(sawV2);
+  }
+  {   // an older origin: version 1 out, version 1 back, SNR unknown throughout
+    Medium m;
+    m.snr = true;
+    m.tweak = [](Config& c) { if (c.nodeId == 920) c.traceV1 = true; };
+    for (int i = 0; i < 4; ++i) m.add(920 + i, 2.0 * i);
+    auto& a = *m.nodes[0];
+    m.run(5000);
+    m.frames.clear();
+    CHECK(a.router->traceroute(923, 0, m.now) == Router::TraceStart::Sent);
+    m.run(20000);
+    CHECK(a.app.traces.size() == 1 && a.app.traces[0].answered);
+    if (a.app.traces.size() == 1) {
+      const TraceResult& r = a.app.traces[0];
+      CHECK(r.forward.size() == 3 && r.back.size() == 3);
+      for (const auto* v : {&r.forward, &r.back})
+        for (const auto& h : *v) CHECK(h.rssiDbm == -125 && h.snrQdb == diag::kSnrUnknown);
+    }
+    for (const auto& f : m.frames) {
+      Packet p;
+      if (decode(f.data(), f.size(), p) && p.type == PType::Diag && !p.payload.empty() && p.payload[1] >= 4)
+        CHECK(p.payload[0] == diag::kTraceV1);
+    }
+  }
+  {   // version 2 over radios that give no SNR: unknown, not zero
+    Medium m;
+    for (int i = 0; i < 3; ++i) m.add(930 + i, 2.0 * i);
+    auto& a = *m.nodes[0];
+    m.run(5000);
+    CHECK(a.router->traceroute(932, 0, m.now) == Router::TraceStart::Sent);
+    m.run(20000);
+    CHECK(a.app.traces.size() == 1 && a.app.traces[0].answered);
+    if (a.app.traces.size() == 1)
+      for (const auto& h : a.app.traces[0].forward) CHECK(h.snrQdb == diag::kSnrUnknown);
+  }
+}
+
 // A relay passes on at most kTraceRelayMax trace frames a minute.
 static void testTraceRelayCap() {
   std::printf("router: traceroute relay cap\n");
@@ -1168,6 +1249,138 @@ static void testEncryptedRouting() {
   m.run(30000);
   CHECK(m.nodes[3]->app.got.size() == 1);
   CHECK(m.nodes[3]->router->stats().rxAuthFail > authBefore);
+}
+
+// G2 (DESIGN §9.1): the AEAD nonce is src || msg_id || 0, so a sealed frame's
+// msg_id must never repeat for one source. It counts up from a saved mark,
+// which is saved a block ahead before use, so a restart cannot reuse one.
+static void testMsgIdCounter() {
+  std::printf("router: sealed msg_ids count up from a saved mark, across restarts\n");
+  std::vector<uint32_t> saved;
+  Medium m;
+  m.tweak = [&](Config& c) {
+    if (c.nodeId != 700) return;
+    c.msgIdStart = 5000;
+    c.saveMsgIdLimit = [&saved](uint32_t lim) {
+      saved.push_back(lim);
+      return true;
+    };
+  };
+  auto& a = m.add(700, 0);
+  auto& b = m.add(701, 1);
+  uint8_t sa[32], sb[32], pa[32], pb[32], ck[32];
+  fillKey(sa, 31);
+  fillKey(sb, 32);
+  fillKey(ck, 33);
+  x25519Public(sa, pa);
+  x25519Public(sb, pb);
+  a.router->setIdentityKey(sa);
+  b.router->setIdentityKey(sb);
+  CHECK(a.router->addPeerKey(701, pb) && b.router->addPeerKey(700, pa));
+  uint32_t chan = a.router->addGroupChannel(ck);
+  CHECK(saved.empty());   // nothing saved until an id is used
+  std::vector<uint32_t> ids;
+  for (int i = 0; i < 130; ++i)
+    ids.push_back(i % 10 == 9 ? a.router->sendChannel(chan, {'c'}, m.now) : a.router->send(701, {'x'}, m.now));
+  bool consecutive = true;
+  for (size_t i = 0; i < ids.size(); ++i) consecutive = consecutive && ids[i] == 5000 + i;
+  CHECK(consecutive);   // DMs and channel messages share one counter
+  CHECK(saved.size() == 2 && saved[0] == 5128 && saved[1] == 5256);
+
+  // the frame on the air opens with the v1 nonce and AD, built here by hand
+  // with Monocypher: nothing changed for receivers, so older nodes read these
+  // frames unchanged
+  m.run(20000);
+  {
+    Packet q;
+    bool found = false;
+    for (auto it = m.frames.rbegin(); it != m.frames.rend() && !found; ++it)
+      found = decode(it->data(), it->size(), q) && q.type == PType::Data && q.src == 700 && q.dst == 701;
+    CHECK(found && q.encrypted && std::count(ids.begin(), ids.end(), q.msgId) == 1);
+    uint8_t k[32], nonce[12] = {0}, ad[kHeaderSize + kPosSize + 1] = {0};
+    CHECK(dmKey(sb, pa, k));
+    auto put32 = [](uint8_t* o, uint32_t v) {
+      for (int i = 0; i < 4; ++i) o[i] = static_cast<uint8_t>(v >> (8 * i));
+    };
+    put32(nonce, q.src);
+    put32(nonce + 4, q.msgId);
+    ad[0] = static_cast<uint8_t>((1 << 5) | static_cast<uint8_t>(PType::Data));
+    ad[1] = static_cast<uint8_t>((q.prio << 6) | (q.hasSrcPos ? 1 << 3 : 0) | (1 << 1));
+    put32(ad + 3, q.src);
+    put32(ad + 7, q.dst);
+    put32(ad + 11, q.msgId);
+    size_t adLen = kHeaderSize;
+    if (q.hasSrcPos) {
+      packPos(q.srcPos, ad + kHeaderSize);
+      ad[kHeaderSize + kPosSize] = q.srcAge;
+      adLen += kPosSize + 1;
+    }
+    std::vector<uint8_t> plain(q.payload.size());
+    crypto_aead_ctx ctx;
+    crypto_aead_init_ietf(&ctx, k, nonce);
+    CHECK(crypto_aead_read(&ctx, plain.data(), q.tag.data(), ad, adLen, q.payload.data(), q.payload.size()) == 0);
+    CHECK(plain == std::vector<uint8_t>{'x'});
+    Packet wrong = q;
+    wrong.msgId ^= 1;   // the msg_id is part of the nonce: any other id fails
+    CHECK(!aeadOpen(wrong, k, plain));
+  }
+
+  // restart: a router started from the saved mark goes on past every id used
+  {
+    Config c;
+    c.nodeId = 700;
+    c.allowPlaintextDm = false;
+    c.msgIdStart = saved.back();
+    c.saveMsgIdLimit = [&saved](uint32_t lim) {
+      saved.push_back(lim);
+      return true;
+    };
+    Router r(c, a.radio, a.app);
+    r.setIdentityKey(sa);
+    CHECK(r.addPeerKey(701, pb));
+    uint32_t id = r.send(701, {'y'}, m.now);
+    CHECK(id == 5256 && id > ids.back());
+    CHECK(saved.back() == 5256 + 128);
+  }
+  // a mark that cannot be saved refuses the send rather than risk a reused nonce
+  {
+    Config c;
+    c.nodeId = 700;
+    c.msgIdStart = 9000;
+    c.saveMsgIdLimit = [](uint32_t) { return false; };
+    Router r(c, a.radio, a.app);
+    r.setIdentityKey(sa);
+    CHECK(r.addPeerKey(701, pb));
+    CHECK(r.send(701, {'z'}, m.now) == 0);
+    CHECK(r.stats().msgIdSaveFail == 1);
+  }
+  // nothing saved yet (a port without storage, or the first boot after an
+  // update): a random start, so two runs of one node do not start together
+  {
+    Config c1, c2;
+    c1.nodeId = c2.nodeId = 700;
+    c1.rngSeed = 1;
+    c2.rngSeed = 2;
+    Router r1(c1, a.radio, a.app), r2(c2, a.radio, a.app);
+    for (Router* r : {&r1, &r2}) {
+      r->setIdentityKey(sa);
+      CHECK(r->addPeerKey(701, pb));
+    }
+    uint32_t x1 = r1.send(701, {'1'}, m.now), x2 = r2.send(701, {'2'}, m.now);
+    CHECK(x1 != 0 && x2 != 0 && x1 != x2);
+    CHECK(r1.send(701, {'1'}, m.now) == x1 + 1);
+  }
+  // the end of the 32-bit space: no wrap back to ids already used
+  {
+    Config c;
+    c.nodeId = 700;
+    c.msgIdStart = 0xFFFFFFFEu;
+    Router r(c, a.radio, a.app);
+    r.setIdentityKey(sa);
+    CHECK(r.addPeerKey(701, pb));
+    CHECK(r.send(701, {'e'}, m.now) == 0xFFFFFFFEu);
+    CHECK(r.send(701, {'f'}, m.now) == 0);
+  }
 }
 
 static void testSosAckRepeats() {
@@ -1293,6 +1506,359 @@ static void testSosLostOffer() {
   // c, d, b: one 15-min beacon each; a may add its recovery retries, since it
   // still holds its SOS and its only neighbor (b) goes stale in this window
   CHECK(m.count(PType::Beacon) - beaconsBefore <= 7);
+}
+
+// The vmesh failure (docs/verification/SOS_RELIABILITY.md): b, carrying an
+// SOS, beacons; c and d both answer within 0.2-2 s. b's offer to c used to go
+// out as soon as c's answer arrived, while d (which cannot hear b) was still
+// to answer: d's beacon then collided with the offer at c. The offer now
+// waits until the answers to b's beacon are done.
+static void testSosOfferAfterBeaconAnswers() {
+  std::printf("router: an SOS offer waits until neighbors have answered the carrier's beacon\n");
+  int checked = 0;
+  for (uint64_t seed = 1; seed <= 12; ++seed) {
+    Medium m;
+    m.tweak = [seed](Config& c) { c.rngSeed = seed * 1000 + c.nodeId; };
+    auto& a = m.add(600, 0);
+    auto& b = m.add(601, 2);
+    auto& c = m.add(602, 9);
+    m.add(603, 10.5);   // d: 1.5 km past c, out of b's hearing once b is at 8 km
+    m.run(5000);
+    CHECK(a.router->startSos("broken leg", 40, 3, m.now));
+    m.run(10000);
+    CHECK(b.router->hasSos(600));
+    m.frames.clear(), m.frameAt.clear();
+    m.move(b, 8);
+    const uint64_t met = m.now;
+    while (!c.router->hasSos(600) && m.now - met < 5 * 60 * 1000) m.run(500);
+    CHECK(c.router->hasSos(600));
+    // the first offer from b to c, and the last beacon b sent before it
+    uint64_t offerAt = 0, beaconAt = 0;
+    for (size_t i = 0; i < m.frames.size() && !offerAt; ++i) {
+      Packet p;
+      if (!decode(m.frames[i].data(), m.frames[i].size(), p) || p.prevHop != shortId(601)) continue;
+      if (p.type == PType::Beacon) beaconAt = m.frameAt[i];
+      if (p.type == PType::Sos && p.nextHop == shortId(602)) offerAt = m.frameAt[i];
+    }
+    if (!offerAt || !beaconAt) continue;   // met by c's beacon first: nothing to wait for
+    ++checked;
+    CHECK(offerAt >= beaconAt + 2000);   // the answer window is over
+    CHECK(offerAt >= beaconAt + 5000);   // and IDENT asks prompted by the beacon
+    // no answer to b's beacon from c or d starts after the offer
+    for (size_t i = 0; i < m.frames.size(); ++i) {
+      Packet p;
+      if (m.frameAt[i] < offerAt || m.frameAt[i] > beaconAt + 4000) continue;
+      if (decode(m.frames[i].data(), m.frames[i].size(), p) && p.type == PType::Beacon)
+        CHECK(p.src != 602 && p.src != 603);
+    }
+  }
+  std::printf("  offers checked after a carrier beacon: %d of 12 runs\n", checked);
+  CHECK(checked >= 4);
+}
+
+// The other vmesh case: b, carrying an SOS and a DM for d, meets c and d.
+// It hands the DM to d and d answers with an ACK at once; b's offer to c
+// went out right behind the DATA, and where c hears d but b does not, d's
+// ACK collided with it at c. An offer now waits out the answers to the last
+// DATA or ACK b sent: the ACK, or a relay of the DATA (up to 4 airtimes).
+// It also waits out answers to the last beacon b heard (seed 18: c's beacon
+// prompted b's offer, and d answered that beacon on top of it).
+static void testSosOfferAfterDataAnswers() {
+  std::printf("router: an SOS offer waits until answers to the carrier's last DATA or heard beacon are done\n");
+  int checked = 0, afterBeacon = 0, afterHeardData = 0;
+  for (uint64_t seed = 1; seed <= 12; ++seed) {
+    Medium m;
+    m.tweak = [seed](Config& c) { c.rngSeed = seed * 1000 + c.nodeId; };
+    auto& a = m.add(600, 0);
+    auto& b = m.add(601, 2);
+    m.add(602, 9.5);
+    auto& d = m.add(603, 10);
+    m.run(5000);
+    a.router->addKnownPosition(603, d.pos, m.now);
+    CHECK(a.router->send(603, {'o', 'k'}, m.now));
+    CHECK(a.router->startSos("broken leg", 40, 3, m.now));
+    m.run(60000);
+    CHECK(b.router->hasSos(600) && b.router->storeSize() == 1);
+    m.frames.clear(), m.frameAt.clear();
+    m.move(b, 8);
+    m.run(4 * 60 * 1000);
+    CHECK(d.app.got.size() == 1);
+    // each offer from b, against the last DATA or ACK b sent before it
+    uint64_t dataAt = 0, heardBeaconAt = 0, heardDataAt = 0;
+    uint32_t dataAir = 0, heardDataAir = 0;
+    for (size_t i = 0; i < m.frames.size(); ++i) {
+      Packet p;
+      if (!decode(m.frames[i].data(), m.frames[i].size(), p)) continue;
+      if (p.type == PType::Beacon && (p.src == 602 || p.src == 603)) heardBeaconAt = m.frameAt[i];
+      if ((p.type == PType::Data || p.type == PType::Ack) && p.prevHop != shortId(601)) {
+        heardDataAt = m.frameAt[i];   // c's relay, d's ACK: their own answers may follow
+        heardDataAir = airtimeMs(Config{}.phy, m.frames[i].size());
+      }
+      if (p.prevHop != shortId(601)) continue;
+      if (p.type == PType::Sos && p.nextHop != 0 && heardDataAt && m.frameAt[i] - heardDataAt < 10000) {
+        ++afterHeardData;
+        CHECK(m.frameAt[i] >= heardDataAt + 3ull * heardDataAir);
+      }
+      if (p.type == PType::Sos && p.nextHop != 0 && heardBeaconAt && m.frameAt[i] - heardBeaconAt < 10000) {
+        ++afterBeacon;
+        CHECK(m.frameAt[i] >= heardBeaconAt + 2000);
+      }
+      if (p.type == PType::Data || p.type == PType::Ack) {
+        dataAt = m.frameAt[i];
+        dataAir = airtimeMs(Config{}.phy, m.frames[i].size());
+      } else if (p.type == PType::Sos && p.nextHop != 0 && dataAt && m.frameAt[i] - dataAt < 10000) {
+        ++checked;
+        CHECK(m.frameAt[i] >= dataAt + 4ull * dataAir);
+      }
+    }
+  }
+  std::printf("  offers checked after a carrier DATA: %d, after a heard beacon: %d, after a heard DATA/ACK: %d\n",
+              checked, afterBeacon, afterHeardData);
+  CHECK(checked >= 4 && afterBeacon >= 4 && afterHeardData >= 4);
+}
+
+static uint32_t identity(uint8_t seed[32], uint8_t start);
+
+// With identity keys, a carrier meeting a node whose key it lacks asks for
+// its IDENT, and the node answers 0.1-1 s later: an offer waits that out.
+static void testSosOfferAfterIdentAsk() {
+  std::printf("router: an SOS offer waits for the answer to the carrier's IDENT ask\n");
+  int asked = 0;
+  for (uint8_t seed = 1; seed <= 12; ++seed) {
+    Medium m;
+    m.tweak = [seed](Config& c) { c.rngSeed = seed * 1000ull + c.nodeId; };
+    uint8_t sb[32], sc[32];
+    const uint32_t idb = identity(sb, static_cast<uint8_t>(10 * seed));
+    const uint32_t idc = identity(sc, static_cast<uint8_t>(10 * seed + 130));
+    auto& a = m.add(600, 0);
+    auto& b = m.add(idb, 2);
+    auto& c = m.add(idc, 9);
+    CHECK(b.router->setSigningKey(sb, "b") && c.router->setSigningKey(sc, "c"));
+    m.run(5000);
+    CHECK(a.router->startSos("broken leg", 40, 3, m.now));
+    m.run(30000);
+    CHECK(b.router->hasSos(600));
+    m.frames.clear(), m.frameAt.clear();
+    m.move(b, 8);
+    m.run(3 * 60 * 1000);
+    CHECK(c.router->hasSos(600));
+    uint64_t askAt = 0;
+    uint32_t askAir = 0;
+    for (size_t i = 0; i < m.frames.size(); ++i) {
+      Packet p;
+      if (!decode(m.frames[i].data(), m.frames[i].size(), p) || p.prevHop != shortId(idb)) continue;
+      if (p.type == PType::Ident && p.dst == idc) {
+        askAt = m.frameAt[i];
+        askAir = airtimeMs(Config{}.phy, m.frames[i].size());
+      }
+      if (p.type == PType::Sos && p.nextHop == shortId(idc) && askAt && m.frameAt[i] - askAt < 10000) {
+        ++asked;
+        CHECK(m.frameAt[i] >= askAt + askAir + 1000);
+      }
+    }
+  }
+  std::printf("  offers checked after an IDENT ask: %d of 12 runs\n", asked);
+  CHECK(asked >= 4);
+}
+
+// A DATA b hears from others (a relay, a DM between two of its neighbors)
+// may draw answers b can't hear. Each seed runs twice: once to find when b's
+// offer goes out, then with a DATA heard 100 ms before that; the offer must
+// then wait out that frame's answers (3 of its airtimes).
+static void testSosOfferAfterHeardData() {
+  std::printf("router: an SOS offer waits for answers to a DATA the carrier hears\n");
+  Packet heard;
+  heard.type = PType::Data;
+  heard.mode = Mode::Unicast;
+  heard.src = 0x777;
+  heard.dst = 0x778;
+  heard.msgId = 0x1234;
+  heard.hopsLeft = 3;
+  heard.prevHop = 0x777;
+  heard.nextHop = 0x778;
+  heard.payload.assign(80, 0x5A);
+  uint8_t buf[kMaxFrame];
+  const size_t len = encode(heard, buf, sizeof buf);
+  CHECK(len > 0);
+  const uint32_t dur = airtimeMs(Config{}.phy, len);
+  auto firstOffer = [](Medium& m) -> uint64_t {
+    for (size_t i = 0; i < m.frames.size(); ++i) {
+      Packet p;
+      if (decode(m.frames[i].data(), m.frames[i].size(), p) && p.type == PType::Sos && p.prevHop == shortId(601) &&
+          p.nextHop == shortId(602))
+        return m.frameAt[i];
+    }
+    return 0;
+  };
+  int checked = 0;
+  for (uint64_t seed = 1; seed <= 6; ++seed) {
+    uint64_t t0 = 0;
+    for (int pass = 0; pass < 2; ++pass) {
+      Medium m;
+      m.tweak = [seed](Config& c) { c.rngSeed = seed * 1000 + c.nodeId; };
+      auto& a = m.add(600, 0);
+      auto& b = m.add(601, 2);
+      m.add(602, 9);
+      m.run(5000);
+      CHECK(a.router->startSos("broken leg", 40, 3, m.now));
+      m.run(10000);
+      m.frames.clear(), m.frameAt.clear();
+      m.move(b, 8);
+      if (pass == 0) {
+        m.run(2 * 60 * 1000);
+        t0 = firstOffer(m);
+        continue;
+      }
+      if (t0 < m.now + 200) break;   // too early to inject before it
+      m.run(t0 - 100 - m.now);
+      b.router->onReceive(buf, len, -110.f, m.now);
+      m.run(2 * 60 * 1000);
+      const uint64_t t1 = firstOffer(m);
+      ++checked;
+      CHECK(t1 >= t0 - 100 + 3ull * dur);
+    }
+  }
+  std::printf("  offers checked: %d of 6 seeds\n", checked);
+  CHECK(checked >= 3);
+}
+
+// The answer holds are capped: traffic heard every second, each frame
+// restarting the hold, must not keep an offer off the air for good.
+static void testSosOfferHoldCapped() {
+  std::printf("router: a busy channel holds an SOS offer back at most 10 s\n");
+  Medium m;
+  auto& a = m.add(600, 0);
+  auto& b = m.add(601, 2);
+  auto& c = m.add(602, 9);
+  m.run(5000);
+  CHECK(a.router->startSos("broken leg", 40, 3, m.now));
+  m.run(10000);
+  CHECK(b.router->hasSos(600));
+  m.move(b, 8);
+  const uint64_t met = m.now;
+  Packet chatter;   // a DM between two nodes b hears and c doesn't, once a second
+  chatter.type = PType::Data;
+  chatter.mode = Mode::Unicast;
+  chatter.src = 0x777;
+  chatter.dst = 0x778;
+  chatter.hopsLeft = 3;
+  chatter.prevHop = 0x777;
+  chatter.nextHop = 0x778;
+  chatter.payload.assign(60, 0x5A);
+  uint8_t buf[kMaxFrame];
+  CHECK(encode(chatter, buf, sizeof buf) > 0);
+  while (!c.router->hasSos(600) && m.now - met < 60 * 1000) {
+    chatter.msgId = static_cast<uint32_t>(m.now);
+    size_t len = encode(chatter, buf, sizeof buf);
+    b.router->onReceive(buf, len, -110.f, m.now);
+    m.run(1000);
+  }
+  CHECK(c.router->hasSos(600));
+  CHECK(m.now - met <= 20 * 1000);   // meeting, the offer's own jitter, then at most 10 s held
+}
+
+// An offer made on a beacon heard near the floor is likely lost (the beacon
+// rode a fade): the neighbor is re-checked after about 15 s, not 60 s, at most
+// twice; then the normal backoff. A strong link keeps the 60 s gap.
+static void testSosWeakLinkQuickRecheck() {
+  std::printf("router: an SOS offer on a weak link is re-checked after 15 s, at most twice\n");
+  // b's offers to c: times, and how long until c holds the SOS
+  struct Out { std::vector<uint64_t> offers; uint64_t got = 0; };
+  auto scenario = [](double bKm, bool snr, int dropOffers, uint64_t settleMs = 70000) {
+    Medium m;
+    m.snr = snr;
+    auto& a = m.add(600, 0);
+    auto& b = m.add(601, 2);
+    auto& c = m.add(602, 9);
+    int bi = b.radio.idx, dropped = 0;
+    Out out;
+    m.drop = [&](int from, const uint8_t* buf, size_t len) {
+      Packet p;
+      if (from != bi || !decode(buf, len, p) || p.type != PType::Sos || p.nextHop != shortId(602)) return false;
+      out.offers.push_back(m.now);
+      return dropped++ < dropOffers;
+    };
+    m.run(5000);
+    CHECK(a.router->startSos("broken leg", 40, 3, m.now));
+    m.run(settleMs);   // 70 s: past the 60 s in which b's own flood may still spread
+    CHECK(b.router->hasSos(600));
+    m.move(b, bKm);
+    const uint64_t met = m.now;
+    while (!c.router->hasSos(600) && m.now - met < 12 * 60 * 1000) m.run(500);
+    out.got = c.router->hasSos(600) ? m.now : 0;
+    return out;
+  };
+  for (bool snr : {false, true}) {
+    Out weak = scenario(6.8, snr, 1);   // 2.2 km: 2.4 dB over the floor
+    CHECK(weak.offers.size() >= 2 && weak.got);
+    if (weak.offers.size() >= 2) {
+      const uint64_t gap = weak.offers[1] - weak.offers[0];
+      std::printf("  weak link (%s): re-offer after %llu ms\n", snr ? "SNR" : "RSSI", (unsigned long long)gap);
+      CHECK(gap >= 15000 && gap <= 35000);
+    }
+  }
+  // b leaves right after hearing the SOS: the quick re-check isn't held back
+  // by the 60 s in which b's own flood might still have reached c
+  Out early = scenario(6.8, false, 1, 10000);
+  CHECK(early.offers.size() >= 2 && early.got);
+  if (early.offers.size() >= 2) {
+    std::printf("  weak link, b just heard the SOS: re-offer after %llu ms\n",
+                (unsigned long long)(early.offers[1] - early.offers[0]));
+    CHECK(early.offers[1] - early.offers[0] <= 35000);
+  }
+  Out strong = scenario(8, false, 1);   // 1 km: 12 dB over the floor
+  CHECK(strong.offers.size() >= 2 && strong.got);
+  if (strong.offers.size() >= 2) CHECK(strong.offers[1] - strong.offers[0] >= 60000);
+  // every offer lost on a weak link: two quick re-checks, then 60 s, 120 s, ...
+  Out lost = scenario(6.8, false, 100);
+  std::printf("  weak link, every offer lost: %zu offers\n", lost.offers.size());
+  CHECK(lost.offers.size() >= 4);
+  if (lost.offers.size() >= 4) {
+    CHECK(lost.offers[1] - lost.offers[0] <= 35000);
+    CHECK(lost.offers[2] - lost.offers[1] <= 35000);
+    CHECK(lost.offers[3] - lost.offers[2] >= 60000);
+  }
+}
+
+// A beacon that still lacks the seq proves the last offer was lost; when it is
+// clearly stronger than the beacon that offer was made on (b walked closer),
+// b offers again at once instead of waiting out the 60 s gap.
+static void testSosReofferOnBetterLink() {
+  std::printf("router: an SOS is re-offered at once when the link has clearly improved\n");
+  auto run = [](bool walkCloser) {
+    Medium m;
+    m.tweak = [](Config& c) { c.beaconMinMs = 20 * 1000; };
+    auto& a = m.add(600, 0);
+    auto& b = m.add(601, 2);
+    auto& c = m.add(602, 9);
+    int bi = b.radio.idx, dropped = 0;
+    std::vector<uint64_t> offers;
+    m.drop = [&](int from, const uint8_t* buf, size_t len) {
+      Packet p;
+      if (from != bi || !decode(buf, len, p) || p.type != PType::Sos || p.nextHop != shortId(602)) return false;
+      offers.push_back(m.now);
+      return dropped++ < 1;
+    };
+    m.run(5000);
+    CHECK(a.router->startSos("broken leg", 40, 3, m.now));
+    m.run(70000);
+    m.move(b, 7.8);   // 1.2 km from c: 10.4 dB over the floor, not weak
+    while (offers.empty() && m.now < 10 * 60 * 1000) m.run(100);
+    m.run(5000);
+    if (walkCloser) m.move(b, 8.8);
+    // c moves 300 m east, so it beacons (still lacking the seq) at its next
+    // chance: b hears it at 17 dB if b came closer, about 10 dB if not
+    m.move(c, 9, 0.3);
+    const uint64_t moved = m.now;
+    while (!c.router->hasSos(600) && m.now - moved < 10 * 60 * 1000) m.run(100);
+    CHECK(c.router->hasSos(600) && offers.size() >= 2);
+    return offers.size() >= 2 ? offers[1] - offers[0] : 0;
+  };
+  const uint64_t closer = run(true), same = run(false);
+  std::printf("  re-offer after %llu ms (walked closer), %llu ms (stayed)\n", (unsigned long long)closer,
+              (unsigned long long)same);
+  CHECK(same >= 60000);
+  CHECK(closer > 0 && closer < 45000);
 }
 
 static void testSosKnownNeighbor() {
@@ -1861,6 +2427,284 @@ static void testNoPlaintextDm() {
   for (auto& f : m.frames) {                            // every DATA frame on the air was sealed
     Packet p;
     if (decode(f.data(), f.size(), p) && p.type == PType::Data) CHECK(p.encrypted);
+  }
+}
+
+// ------------------------------------------------ authenticated receipts --
+// G1 (DESIGN §9.1.2, wire revision 2).
+
+// What a revision 1 node puts on the air: ACKs with no payload, LINK_ACKs of
+// 5 bytes, SOS_ACKs of 2. Applied to the frames of node `idx` only.
+static void stripToRevision1(std::vector<uint8_t>& f) {
+  Packet p;
+  if (!decode(f.data(), f.size(), p)) return;
+  size_t keep = p.type == PType::Ack ? 0 : p.type == PType::LinkAck ? 5 : p.type == PType::SosAck ? 2 : SIZE_MAX;
+  if (keep == SIZE_MAX || p.payload.size() <= keep) return;
+  p.payload.resize(keep);
+  uint8_t buf[kMaxFrame];
+  size_t n = encode(p, buf, sizeof buf);
+  f.assign(buf, buf + n);
+}
+
+static std::vector<uint8_t> frameOf(const Packet& p) {
+  uint8_t buf[kMaxFrame];
+  size_t n = encode(p, buf, sizeof buf);
+  return std::vector<uint8_t>(buf, buf + n);
+}
+
+static void testReceiptMacPrimitives() {
+  std::printf("crypto: receipt MAC and SOS ack signature\n");
+  uint8_t k[32], k2[32], mac[kAckMacSize], mac2[kAckMacSize];
+  fillKey(k, 41);
+  fillKey(k2, 42);
+  ackMac(k, 1, 2, 3, mac);
+  CHECK(ackMacCheck(k, 1, 2, 3, mac));
+  CHECK(!ackMacCheck(k2, 1, 2, 3, mac));   // another key
+  CHECK(!ackMacCheck(k, 2, 1, 3, mac));    // roles swapped
+  CHECK(!ackMacCheck(k, 1, 2, 4, mac));    // another message
+  ackMac(k, 1, 2, 4, mac2);
+  CHECK(std::memcmp(mac, mac2, kAckMacSize) != 0);
+  mac[7] ^= 0x80;
+  CHECK(!ackMacCheck(k, 1, 2, 3, mac));
+  // pinned vector: changing the construction breaks interop between revision 2 nodes
+  uint8_t z[32] = {0}, v[kAckMacSize];
+  ackMac(z, 0x11223344, 0x55667788, 0x99AABBCC, v);
+  const uint8_t want[kAckMacSize] = {0x16, 0x94, 0xfe, 0x21, 0x84, 0x4f, 0x78, 0x36};   // self-generated, a regression pin
+  CHECK(std::memcmp(v, want, kAckMacSize) == 0);
+
+  uint8_t seed[32], pub[32], sig[kSigSize];
+  uint32_t id = identity(seed, 7);
+  ed25519Public(seed, pub);
+  sosAckSign(seed, id, 0xAABBCCDD, 9, sig);
+  CHECK(sosAckCheck(pub, id, 0xAABBCCDD, 9, sig));
+  CHECK(!sosAckCheck(pub, id, 0xAABBCCDD, 10, sig));      // another seq
+  CHECK(!sosAckCheck(pub, id, 0xAABBCCDE, 9, sig));       // another SOS source
+  CHECK(!sosAckCheck(pub, id + 1, 0xAABBCCDD, 9, sig));   // another responder
+  uint8_t cs[kSigSize];
+  sosCancelSign(seed, id, 9, cs);                          // a cancel signature is no ack
+  CHECK(!sosAckCheck(pub, id, 0xAABBCCDD, 9, cs));
+}
+
+static void testAuthenticatedAck() {
+  std::printf("router: DM receipts carry a MAC; forged and stripped receipts are refused\n");
+  Medium m;
+  auto& a = m.add(800, 0);
+  auto& b = m.add(801, 1.5);
+  uint8_t sa[32], sb[32], pa[32], pb[32];
+  fillKey(sa, 51);
+  fillKey(sb, 52);
+  x25519Public(sa, pa);
+  x25519Public(sb, pb);
+  a.router->setIdentityKey(sa);
+  b.router->setIdentityKey(sb);
+  CHECK(a.router->addPeerKey(801, pb) && b.router->addPeerKey(800, pa));
+  m.run(5000);
+
+  // 1. a real receipt: proven with the DM key, reported once
+  uint32_t mid = a.router->send(801, {'h', 'i'}, m.now);
+  m.run(20000);
+  CHECK(b.app.got.size() == 1);
+  CHECK(a.app.delivered.size() == 1 && a.app.delivered[0] == mid);
+  CHECK(a.app.deliveredProof.size() == 1 && a.app.deliveredProof[0] == kProofFull);
+  bool macOnAir = false;
+  for (auto& f : m.frames) {
+    Packet p;
+    if (decode(f.data(), f.size(), p) && p.type == PType::Ack && p.src == 801)
+      macOnAir = p.payload.size() == kAckMacSize;
+  }
+  CHECK(macOnAir);
+
+  // 2. forged receipts for a message b has not received yet: b's receipts are
+  // lost for now, and a third party injects acks in b's name
+  m.drop = [](int from, const uint8_t* buf, size_t) {
+    uint8_t t = buf[0] & 0x1F;
+    return from == 1 && (t == static_cast<uint8_t>(PType::Ack) || t == static_cast<uint8_t>(PType::LinkAck));
+  };
+  uint32_t mid2 = a.router->send(801, {'y', 'o'}, m.now);
+  m.run(3000);
+  Packet f;
+  f.type = PType::Ack;
+  f.src = 801;
+  f.dst = 800;
+  f.msgId = mid2;
+  f.hopsLeft = 14;
+  f.payload.assign(kAckMacSize, 0x5A);   // a guessed MAC
+  auto bad = frameOf(f);
+  a.router->onReceive(bad.data(), bad.size(), -90, m.now);
+  f.payload.clear();                     // stripped: as an older node would send it
+  bad = frameOf(f);
+  a.router->onReceive(bad.data(), bad.size(), -90, m.now);
+  Packet la;                             // a forged link ack, as from b handed the frame
+  la.type = PType::LinkAck;
+  la.mode = Mode::Unicast;
+  la.src = 801;
+  la.dst = kBroadcast;
+  la.msgId = mid2;
+  la.hopsLeft = 0;
+  la.prevHop = shortId(801);
+  la.nextHop = shortId(800);
+  la.payload = {static_cast<uint8_t>(PType::Data), 0x20, 0x03, 0, 0};   // Data from 800
+  bad = frameOf(la);
+  a.router->onReceive(bad.data(), bad.size(), -90, m.now);
+  CHECK(a.app.delivered.size() == 1);    // none of them counted
+  CHECK(a.router->stats().ackForged >= 2);
+  // the real receipt still counts once it gets through
+  m.drop = nullptr;
+  m.run(120000);
+  CHECK(a.app.delivered.size() == 2 && a.app.delivered[1] == mid2 && a.app.deliveredProof[1] == kProofFull);
+}
+
+static void testReceiptInterop() {
+  std::printf("router: receipts between revision 1 and revision 2 nodes\n");
+  for (bool strict : {false, true}) {
+    Medium m;
+    m.tweak = [strict](Config& c) {
+      if (c.nodeId == 810) c.requireAckMac = strict;
+    };
+    auto& a = m.add(810, 0);       // revision 2
+    auto& old = m.add(811, 1.5);   // emulated revision 1: its receipts lose their MAC on the air
+    uint8_t sa[32], so[32], pa[32], po[32];
+    fillKey(sa, 61);
+    fillKey(so, 62);
+    x25519Public(sa, pa);
+    x25519Public(so, po);
+    a.router->setIdentityKey(sa);
+    old.router->setIdentityKey(so);
+    CHECK(a.router->addPeerKey(811, po) && old.router->addPeerKey(810, pa));
+    m.mangle = [](int from, std::vector<uint8_t>& fr) {
+      if (from == 1) stripToRevision1(fr);
+    };
+    m.run(5000);
+    uint32_t mid = a.router->send(811, {'o', 'k'}, m.now);
+    m.run(30000);
+    CHECK(old.app.got.size() == 1);   // revision 1 nodes open revision 2 DMs
+    if (!strict) {
+      // accepted, and reported as unproven
+      CHECK(a.app.delivered.size() == 1 && a.app.delivered[0] == mid && a.app.deliveredProof[0] == kProofNone);
+    } else {
+      CHECK(a.app.delivered.empty() && a.router->stats().ackForged > 0);
+    }
+  }
+  // revision 2 receipt, revision 1 originator: an older node ignores the ACK
+  // payload, and a relay passes it on unchanged (the MAC is inside the CRC)
+  {
+    Medium m;
+    for (int i = 0; i < 3; ++i) m.add(820 + i, 2.0 * i);
+    auto& a = *m.nodes[0];
+    auto& d = *m.nodes[2];
+    uint8_t sa[32], sd[32], pa[32], pd[32];
+    fillKey(sa, 71);
+    fillKey(sd, 72);
+    x25519Public(sa, pa);
+    x25519Public(sd, pd);
+    a.router->setIdentityKey(sa);
+    d.router->setIdentityKey(sd);
+    CHECK(a.router->addPeerKey(822, pd) && d.router->addPeerKey(820, pa));
+    m.run(5000);
+    a.router->addKnownPosition(822, d.pos, m.now);
+    uint32_t mid = a.router->send(822, {'r', 'e', 'l'}, m.now);
+    m.run(30000);
+    CHECK(a.app.delivered.size() == 1 && a.app.delivered[0] == mid && a.app.deliveredProof[0] == kProofFull);
+    bool relayedWithMac = false;   // the relay's copy of the ack still carries the MAC
+    for (auto& fr : m.frames) {
+      Packet p;
+      if (decode(fr.data(), fr.size(), p) && p.type == PType::Ack && p.src == 822 && p.prevHop == shortId(821))
+        relayedWithMac = p.payload.size() == kAckMacSize;
+    }
+    CHECK(relayedWithMac);
+  }
+  // a DM sealed with the channel key (no DM key for the peer): proven with the
+  // channel key only
+  {
+    Medium m;
+    auto& a = m.add(830, 0);
+    auto& b = m.add(831, 1.5);
+    uint8_t ck[32];
+    fillKey(ck, 73);
+    a.router->setChannelKey(ck);
+    b.router->setChannelKey(ck);
+    m.run(5000);
+    a.router->send(831, {'c'}, m.now);
+    m.run(30000);
+    CHECK(b.app.got.size() == 1);
+    CHECK(a.app.delivered.size() == 1 && a.app.deliveredProof[0] == kProofPartial);
+  }
+}
+
+static void testSignedSosAck() {
+  std::printf("router: SOS acks are signed; forged ones are dropped, unsigned ones marked\n");
+  uint8_t sa[32], sb[32], sc[32];
+  uint32_t ida = identity(sa, 1), idb = identity(sb, 100), idc = identity(sc, 160);
+  // a stranger responds: signed by a key new to the source
+  {
+    Medium m;
+    auto& a = m.add(ida, 0);
+    auto& b = m.add(idb, 2, 0, true);
+    CHECK(a.router->setSigningKey(sa, "a") && b.router->setSigningKey(sb, "b"));
+    m.run(1000);
+    CHECK(a.router->startSos("help", 40, 3, m.now));
+    m.run(5000);
+    CHECK(a.app.sosAcks.size() == 1 && a.app.sosAcks[0].first == idb);
+    CHECK(a.app.sosAckProof.size() == 1 && a.app.sosAckProof[0] <= kProofFull &&
+          a.app.sosAckProof[0] >= kProofPartial);
+    bool signedOnAir = false;
+    for (auto& f : m.frames) {
+      Packet p;
+      if (decode(f.data(), f.size(), p) && p.type == PType::SosAck)
+        signedOnAir = p.payload.size() == 2 + kSigSize + kKeySize && f.size() <= kMaxFrame;
+    }
+    CHECK(signedOnAir);
+  }
+  // a known contact responds (its key learned by IDENT first): full proof
+  {
+    Medium m;
+    auto& a = m.add(ida, 0);
+    auto& b = m.add(idb, 2, 0, true);
+    CHECK(a.router->setSigningKey(sa, "a") && b.router->setSigningKey(sb, "b"));
+    m.run(20000);
+    CHECK(a.router->hasPeerKey(idb));
+    CHECK(a.router->startSos("help", 40, 3, m.now));
+    m.run(5000);
+    CHECK(a.app.sosAcks.size() == 1 && a.app.sosAckProof[0] == kProofFull);
+  }
+  // forgeries: c signs an ack in b's name, or with b's ID but its own key;
+  // an unsigned ack (an older node's) is still shown, marked unverified
+  {
+    Medium m;
+    auto& a = m.add(ida, 0);
+    auto& b = m.add(idb, 2);
+    CHECK(a.router->setSigningKey(sa, "a") && b.router->setSigningKey(sb, "b"));
+    m.run(20000);   // a holds b's key
+    CHECK(a.router->startSos("help", 40, 3, m.now));
+    m.run(2000);
+    uint16_t seq = 1;
+    Packet f;
+    f.type = PType::SosAck;
+    f.prio = kPrioSos;
+    f.mode = Mode::ScopedFlood;
+    f.src = idb;
+    f.dst = ida;
+    f.hopsLeft = 14;
+    auto inject = [&](uint32_t mid, const uint8_t* signSeed, uint32_t signAs) {
+      f.msgId = mid;
+      f.payload = {static_cast<uint8_t>(seq), static_cast<uint8_t>(seq >> 8)};
+      if (signSeed) {
+        uint8_t sig[kSigSize], pub[32];
+        sosAckSign(signSeed, signAs, ida, seq, sig);
+        ed25519Public(signSeed, pub);
+        f.payload.insert(f.payload.end(), sig, sig + kSigSize);
+        f.payload.insert(f.payload.end(), pub, pub + 32);
+      }
+      auto fr = frameOf(f);
+      a.router->onReceive(fr.data(), fr.size(), -90, m.now);
+    };
+    inject(0x1001, sc, idb);   // c's key does not hash to b's ID
+    inject(0x1002, sc, idc);   // signed for another responder than the header names
+    CHECK(a.app.sosAcks.empty() && a.router->stats().sosAckForged == 2);
+    inject(0x1003, sb, idb);   // the real thing (as b would send it)
+    CHECK(a.app.sosAcks.size() == 1 && a.app.sosAckProof.back() == kProofFull);
+    inject(0x1004, nullptr, 0);   // unsigned: an older responder
+    CHECK(a.app.sosAcks.size() == 2 && a.app.sosAckProof.back() == kProofNone);
   }
 }
 
@@ -2539,40 +3383,41 @@ static void testVirtualChannel() {
   const uint8_t f[20] = {1, 2, 3};
   const uint32_t at = airtimeMs(phy, sizeof f);
   uint8_t out[kMaxFrame];
-  float rssi = 0;
+  float rssi = 0, snr = 0;
   {   // 1.5 km: 24 + 2 - 31.7 - 35*log10(1500) = -116.9 dBm, decoded after its airtime
     VirtualChannel c(phy, flat, 1);
     float p = c.onAir(f, sizeof f, kmNorth(0), 24, kmNorth(1.5), 1000);
     CHECK(std::fabs(p - (26 - pathLossDb(m, distanceM(kmNorth(0), kmNorth(1.5))))) < 0.01);
     CHECK(c.busy(1000) && c.busy(1000 + at - 1) && !c.busy(1000 + at));
-    CHECK(c.receive(out, sizeof out, rssi, 1000 + at - 1) == 0);
-    CHECK(c.receive(out, sizeof out, rssi, 1000 + at) == sizeof f);
+    CHECK(c.receive(out, sizeof out, rssi, snr, 1000 + at - 1) == 0);
+    CHECK(c.receive(out, sizeof out, rssi, snr, 1000 + at) == sizeof f);
     CHECK(out[2] == 3 && rssi == p && c.stats().decoded == 1);
-    CHECK(c.receive(out, sizeof out, rssi, 1000 + at) == 0);
+    CHECK(std::fabs(snr - (p - flat.noiseDbm)) < 0.01);   // over the noise floor
+    CHECK(c.receive(out, sizeof out, rssi, snr, 1000 + at) == 0);
   }
   {   // 7 km: below the interference floor, ignored entirely
     VirtualChannel c(phy, flat, 1);
     CHECK(c.onAir(f, sizeof f, kmNorth(0), 24, kmNorth(7), 0) < flat.sensitivityDbm);
-    CHECK(!c.busy(1) && c.receive(out, sizeof out, rssi, 10000) == 0);
+    CHECK(!c.busy(1) && c.receive(out, sizeof out, rssi, snr, 10000) == 0);
     CHECK(c.stats().outOfRange == 1);
   }
   {   // 4 km: -134 dBm, interference only; not busy, not decoded
     VirtualChannel c(phy, flat, 1);
     float p = c.onAir(f, sizeof f, kmNorth(0), 24, kmNorth(4), 0);
     CHECK(p < flat.sensitivityDbm && p > flat.interfFloorDbm);
-    CHECK(!c.busy(1) && c.receive(out, sizeof out, rssi, 10000) == 0 && c.stats().weak == 1);
+    CHECK(!c.busy(1) && c.receive(out, sizeof out, rssi, snr, 10000) == 0 && c.stats().weak == 1);
   }
   {   // no position on either side: dropped
     VirtualChannel c(phy, flat, 1);
     c.onAir(f, sizeof f, Position{}, 24, kmNorth(1), 0);
     c.onAir(f, sizeof f, kmNorth(0), 24, Position{}, 0);
-    CHECK(c.stats().noPos == 2 && c.receive(out, sizeof out, rssi, 10000) == 0);
+    CHECK(c.stats().noPos == 2 && c.receive(out, sizeof out, rssi, snr, 10000) == 0);
   }
   {   // overlap within 6 dB: both lost; 0.5 km vs 2 km (> 20 dB apart): the strong one captures
     VirtualChannel c(phy, flat, 1);
     c.onAir(f, sizeof f, kmNorth(1.0), 24, kmNorth(0), 0);
     c.onAir(f, sizeof f, kmNorth(1.1), 24, kmNorth(0), at / 2);
-    CHECK(c.receive(out, sizeof out, rssi, 3 * at) == 0 && c.stats().collided == 2);
+    CHECK(c.receive(out, sizeof out, rssi, snr, 3 * at) == 0 && c.stats().collided == 2);
     VirtualChannel d(phy, flat, 1);
     const uint8_t g[20] = {9};
     d.onAir(f, sizeof f, kmNorth(2.0), 24, kmNorth(0), 0);
@@ -2592,7 +3437,7 @@ static void testVirtualChannel() {
     c.onTransmit(sizeof f, at / 2);
     CHECK(c.busy(at / 2 + at - 1) && !c.busy(at / 2 + at));
     c.onAir(f, sizeof f, kmNorth(1), 24, kmNorth(0), at);
-    CHECK(c.receive(out, sizeof out, rssi, 5 * at) == 0 && c.stats().collided == 2);
+    CHECK(c.receive(out, sizeof out, rssi, snr, 5 * at) == 0 && c.stats().collided == 2);
   }
   {   // fading: about half the frames at the median range get through, more nearer
     auto rate = [&](double km) {
@@ -2601,7 +3446,7 @@ static void testVirtualChannel() {
       for (int i = 0; i < 2000; ++i) {
         uint64_t t = uint64_t(i) * 2 * at;
         c.onAir(f, sizeof f, kmNorth(0), 24, kmNorth(km), t);
-        if (c.receive(out, sizeof out, rssi, t + at)) ++ok;
+        if (c.receive(out, sizeof out, rssi, snr, t + at)) ++ok;
       }
       return ok / 2000.0;
     };
@@ -2675,6 +3520,7 @@ int main() {
   testRxSignal();
   testLinkPing();
   testTraceroute();
+  testTraceSnr();
   testTraceRelayCap();
   testBeaconVelocity();
   testBeaconMac();
@@ -2693,8 +3539,20 @@ int main() {
   testDtnBloomOffers();
   testDuplicateSuppression();
   testEncryptedRouting();
+  testMsgIdCounter();
+  testReceiptMacPrimitives();
+  testAuthenticatedAck();
+  testReceiptInterop();
+  testSignedSosAck();
   testSosPartitionedChain();
   testSosLostOffer();
+  testSosOfferAfterBeaconAnswers();
+  testSosOfferAfterDataAnswers();
+  testSosOfferAfterIdentAsk();
+  testSosOfferAfterHeardData();
+  testSosOfferHoldCapped();
+  testSosWeakLinkQuickRecheck();
+  testSosReofferOnBetterLink();
   testSosKnownNeighbor();
   testSosEarlyResend();
   testSosBusyChannel();

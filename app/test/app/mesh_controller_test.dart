@@ -10,6 +10,7 @@ import 'package:ghostwave_app/src/data/models.dart';
 import 'package:ghostwave_app/src/gen/ghostwave.pb.dart' as pb;
 import 'package:ghostwave_app/src/link/contact_card.dart';
 import 'package:ghostwave_app/src/link/node_link.dart';
+import 'package:ghostwave_app/src/ui/format.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/history_keys.dart';
@@ -150,6 +151,35 @@ void main() {
     expect(m.state, MsgState.delivered);
   });
 
+  test('receipt proof (1.18): kept, upgraded by a better receipt, never lowered', () async {
+    final c = await makeContainer(dir);
+    addTearDown(c.dispose);
+    final node = answeringNode(contacts: [pb.Contact(nodeId: bob)]);
+    c.read(nodeLinkProvider).connect(node);
+    await settle();
+    await c.read(meshProvider.notifier).sendText(bob, 'proof');
+    var m = c.read(meshProvider).messages[bob]!.single;
+    void receipt(int proof) => node.last.send(
+      pb.FromRadio(
+        delivered: pb.Delivered(dest: bob, msgId: m.msgId, clientMsgId: m.clientMsgId, proof: proof),
+      ),
+    );
+    receipt(0); // an older node's link ack first
+    await settle();
+    m = c.read(meshProvider).messages[bob]!.single;
+    expect((m.state, m.proof), (MsgState.delivered, 0));
+    receipt(2); // then the MACed end-to-end ack
+    await settle();
+    m = c.read(meshProvider).messages[bob]!.single;
+    expect(m.proof, 2);
+    receipt(1);
+    await settle();
+    expect(c.read(meshProvider).messages[bob]!.single.proof, 2);
+    expect(ChatMessage.fromJson(m.toJson()).proof, 2);
+    expect(deliveredLabel(2), contains('verified'));
+    expect(deliveredLabel(0), 'delivered');
+  });
+
   test('a refused DM is failed and can be retried', () async {
     final c = await makeContainer(dir);
     addTearDown(c.dispose);
@@ -257,6 +287,13 @@ void main() {
     node.last.send(pb.FromRadio(sosAck: pb.SosAckReceived(responder: bob, seq: 1)));
     await settle();
     expect(c.read(meshProvider).ownSos.acks.single.responder, bob);
+    expect(c.read(meshProvider).ownSos.acks.single.proof, 0);
+    // 1.18: a signed copy of the same ack replaces the unsigned one
+    node.last.send(pb.FromRadio(sosAck: pb.SosAckReceived(responder: bob, seq: 1, proof: 2)));
+    await settle();
+    expect(c.read(meshProvider).ownSos.acks.single.proof, 2);
+    expect(SosAck.fromJson(c.read(meshProvider).ownSos.acks.single.toJson()).proof, 2);
+    expect(sosAckProofLabel(1), contains('unknown'));
     await ctl.stopSos();
     expect(c.read(meshProvider).ownSos.active, isFalse);
 

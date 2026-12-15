@@ -4,6 +4,8 @@
 #include <RadioLib.h>
 #include <SPI.h>
 
+#include <cmath>
+
 #include "board.h"
 #include "platform.h"
 
@@ -236,9 +238,10 @@ bool McuRadio::lastFrameHadCrc() {
 #endif
 }
 
-bool McuRadio::poll(uint8_t* buf, size_t cap, size_t& len, float& rssiDbm) {
+bool McuRadio::poll(uint8_t* buf, size_t cap, size_t& len, float& rssiDbm, float& snrDb) {
   len = 0;
   rssiDbm = 0;
+  snrDb = NAN;
   if (!buf || cap == 0 || !digitalRead(kPinLoraDio1)) return false;
   const size_t received = g_sx.getPacketLength();
   bool ok = false;
@@ -251,6 +254,7 @@ bool McuRadio::poll(uint8_t* buf, size_t cap, size_t& len, float& rssiDbm) {
       ++noCrcDropped_;
     } else if (st == RADIOLIB_ERR_NONE) {
       rssiDbm = g_sx.getRSSI();
+      snrDb = g_sx.getSNR();
       len = received;
       ok = true;
     } else {

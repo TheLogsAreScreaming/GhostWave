@@ -90,6 +90,18 @@ static void testVirtualChannel() {
     e.onAir(g, sizeof g, kmNorth(1.1), 24, kmNorth(0), at);
     CHECK(e.receive(out, sizeof out, rssi, 3 * at) == sizeof f && out[0] == 1);
     CHECK(e.receive(out, sizeof out, rssi, 3 * at) == sizeof g && out[0] == 9);
+    // one radio's frames back to back, the second stamped 2 ms early by
+    // delivery lag: that radio cannot overlap itself, so both decode...
+    VirtualChannel s(phy, flat, 1);
+    s.onAir(f, sizeof f, kmNorth(1.0), 24, kmNorth(0), 0, 0xB);
+    s.onAir(g, sizeof g, kmNorth(1.0), 24, kmNorth(0), at - 2, 0xB);
+    CHECK(s.receive(out, sizeof out, rssi, 3 * at) == sizeof f && out[0] == 1);
+    CHECK(s.receive(out, sizeof out, rssi, 3 * at) == sizeof g && out[0] == 9 && s.stats().collided == 0);
+    // ...while two radios overlapping by the same 2 ms still collide
+    VirtualChannel o(phy, flat, 1);
+    o.onAir(f, sizeof f, kmNorth(1.0), 24, kmNorth(0), 0, 0xB);
+    o.onAir(g, sizeof g, kmNorth(1.1), 24, kmNorth(0), at - 2, 0xC);
+    CHECK(o.receive(out, sizeof out, rssi, 3 * at) == 0 && o.stats().collided == 2);
   }
   {   // half duplex: our transmission kills a frame in progress and one that starts during it
     VirtualChannel c(phy, flat, 1);

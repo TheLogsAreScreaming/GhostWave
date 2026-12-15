@@ -246,12 +246,12 @@ class SerialApp : public gw::AppPort {
     }
     GW_LINK(onMessage(src, msgId, p));
   }
-  void onDelivered(uint32_t dst, uint32_t msgId) override {
-    Serial.printf("DELIVERED to %08x id %08x\n", dst, msgId);
+  void onDelivered(uint32_t dst, uint32_t msgId, uint8_t proof) override {
+    Serial.printf("DELIVERED to %08x id %08x%s\n", dst, msgId, gw::proofNote(proof, false));
     if (uint32_t n = g_rt.onDelivered(msgId))
       Serial.printf("RANGE ping %u delivered, %u of %u so far, last signal heard %.0f dBm\n", static_cast<unsigned>(n),
                     static_cast<unsigned>(g_rt.delivered()), static_cast<unsigned>(g_rt.sent()), g_lastRssi);
-    GW_LINK(onDelivered(dst, msgId));
+    GW_LINK(onDelivered(dst, msgId, proof));
   }
   void onLinkPing(uint32_t node, bool answered, int forwardDbm, int reverseDbm) override {
     if (answered) Serial.printf("ping %08lx: it heard us at %d dBm, we heard it at %d dBm\n", static_cast<unsigned long>(node), forwardDbm, reverseDbm);
@@ -263,9 +263,16 @@ class SerialApp : public gw::AppPort {
       Serial.printf("trace %08lx: no answer (path unknown)\n", static_cast<unsigned long>(r.target));
     } else {
       Serial.printf("trace %08lx: out", static_cast<unsigned long>(r.target));
-      for (const auto& h : r.forward) Serial.printf(" -> %08lx (%d dBm)", static_cast<unsigned long>(h.node), h.rssiDbm);
+      auto list = [](const std::vector<gw::TraceHop>& v) {
+        for (const auto& h : v) {
+          Serial.printf(" -> %08lx (%d dBm", static_cast<unsigned long>(h.node), h.rssiDbm);
+          if (h.snrQdb != -128) Serial.printf(", SNR %.2f dB", h.snrQdb / 4.0);
+          Serial.print(")");
+        }
+      };
+      list(r.forward);
       Serial.print("\n  back");
-      for (const auto& h : r.back) Serial.printf(" -> %08lx (%d dBm)", static_cast<unsigned long>(h.node), h.rssiDbm);
+      list(r.back);
       Serial.println();
     }
     GW_LINK(onTrace(r));
@@ -284,10 +291,10 @@ class SerialApp : public gw::AppPort {
     Serial.printf("  (ack with: sosack %08x)\n", s.src);
     GW_LINK(onSos(s));
   }
-  void onSosAck(uint32_t responder, uint16_t seq) override {
-    Serial.printf("SOSACK from %08x for seq %u\n", responder, seq);
+  void onSosAck(uint32_t responder, uint16_t seq, uint8_t proof) override {
+    Serial.printf("SOSACK from %08x for seq %u%s\n", responder, seq, gw::proofNote(proof, true));
     GW_SOUND(SosAcked);
-    GW_LINK(onSosAck(responder, seq));
+    GW_LINK(onSosAck(responder, seq, proof));
   }
   void onSosCancelled(uint32_t src, uint16_t seq, bool verified) override {
     Serial.printf("SOS CANCELLED by %08x seq %u%s\n", src, seq, verified ? " (signature checked, alert cleared)"
@@ -483,7 +490,7 @@ void printHelp() {
       "settings (saved): name [text] | name clear | setpos <lat> <lon> | setpos clear | psk <64 hex> | psk gen | psk off\n"
       "          tx on|off | power <dBm> | freq <MHz> | region us915|eu868 | responder on|off | requireenc on|off | reboot | poweroff\n"
 #if GW_HAS_BLE
-      "app link: ble | ble on|off (saved) | ble clear (forget paired phones) | ble pin [6 digits]\n"
+      "app link: ble | ble on|off (saved) | ble clear (forget paired phones) | ble pin [6 digits|random]\n"
 #if GW_HAS_OLED
       "screen: display (wake it; it sleeps 10 minutes after the last event)\n"
 #endif
@@ -594,8 +601,8 @@ gw::client::ErrorCode applySettings(const gw::client::SettingsMsg& s, std::strin
     err = "channel_key: set and removed at once";
     return E::BadArgument;
   }
-  if (s.hasBlePin && !gw::mcu::blePinValid(s.blePin.c_str())) {
-    err = "ble_pin: exactly 6 digits";
+  if (s.hasBlePin && !s.blePin.empty() && !gw::mcu::blePinValid(s.blePin.c_str())) {
+    err = "ble_pin: exactly 6 digits, or empty for a random key each pairing";
     return E::BadArgument;
   }
   const std::string name(s.name.begin(), s.name.end());
@@ -913,9 +920,13 @@ void handleCommand(std::string line) {
       if (pin.empty()) {
         char now[7];
         gw::mcu::loadBlePin(now);
-        Serial.printf("pairing key %s%s\n", now, std::strcmp(now, gw::mcu::kDefaultBlePin) ? "" : " (the default)");
+        if (now[0]) Serial.printf("pairing key %s (fixed; `ble pin random` for a new key each pairing)\n", now);
+        else Serial.println("pairing key: a new random one each pairing, shown on the screen and here (the default)");
+      } else if (pin == "random") {
+        Serial.println(gw::mcu::saveBlePin("") ? "saved: a new random key each pairing, takes effect on reboot"
+                                               : "save failed");
       } else if (!gw::mcu::blePinValid(pin.c_str())) {
-        Serial.println("the pairing key must be exactly 6 digits");
+        Serial.println("the pairing key must be exactly 6 digits, or `random`");
       } else {
         Serial.println(gw::mcu::saveBlePin(pin.c_str()) ? "saved, takes effect on reboot; phones already paired keep working"
                                                         : "save failed");
@@ -924,7 +935,7 @@ void handleCommand(std::string line) {
       g_ble.clearBonds();
       Serial.println("forgot every paired phone; remove \"GhostWave\" from the phone's Bluetooth list too");
     } else {
-      Serial.println("usage: ble | ble on | ble off | ble clear | ble pin <6 digits>");
+      Serial.println("usage: ble | ble on | ble off | ble clear | ble pin [<6 digits>|random]");
     }
 #endif
   } else if (cmd == "name") {
@@ -1144,7 +1155,7 @@ void startBle() {
       g_ble.clearBonds();
       Serial.println("BLE: first boot, cleared pairings from earlier firmware; forget this node on old phones");
     }
-    Serial.printf("BLE \"%s\" %s\n", name, g_set.bleOn ? "advertising; pair with the key from `ble pin`" : "off (ble on)");
+    Serial.printf("BLE \"%s\" %s\n", name, g_set.bleOn ? "advertising; pair with the key shown on the screen or printed here (`ble pin`)" : "off (ble on)");
   } else {
     Serial.println("BLE failed to start");
   }
@@ -1220,6 +1231,12 @@ void gwSetup() {
   uint32_t seed[2];
   gw::mcu::secureRandom(reinterpret_cast<uint8_t*>(seed), sizeof seed);
   g_cfg.rngSeed = static_cast<uint64_t>(seed[0]) << 32 | seed[1];
+  g_cfg.msgIdStart = gw::mcu::loadMsgIdLimit();   // 0 (none yet): a random start
+  g_cfg.saveMsgIdLimit = [](uint32_t limit) {
+    if (gw::mcu::saveMsgIdLimit(limit)) return true;
+    Serial.println("cannot save the msg_id mark: not sending encrypted messages");
+    return false;
+  };
   g_router.reset(new gw::Router(g_cfg, g_radio, g_app));
   g_signing = g_set.edIdentity && g_router->setSigningKey(g_set.secret.data(), g_set.name);
   if (g_set.edIdentity && !g_signing) {
@@ -1411,10 +1428,10 @@ void gwLoop() {
     gw::mcu::reboot();
   }
   size_t len;
-  float rssi;
-  if (g_radioOk && g_radio.poll(buf, sizeof buf, len, rssi)) {
+  float rssi, snr;
+  if (g_radioOk && g_radio.poll(buf, sizeof buf, len, rssi, snr)) {
     g_lastRssi = rssi;
-    g_router->onReceive(buf, len, rssi, now);
+    g_router->onReceive(buf, len, rssi, snr, now);
   }
   if (g_rt.due(now)) {
     char ping[16];

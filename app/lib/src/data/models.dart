@@ -119,6 +119,7 @@ class ChatMessage {
     this.awaitingKey = false,
     this.journey = const [],
     this.relays,
+    this.proof = 0,
   });
 
   /// From [toJson].
@@ -134,6 +135,7 @@ class ChatMessage {
     replayed: (j['replayed'] as bool?) ?? false,
     rssiDbm: j['rssi'] as int?,
     relays: j['relays'] as int?,
+    proof: (j['proof'] as int?) ?? 0,
     held: (j['held'] as bool?) ?? false,
     awaitingKey: (j['awaitKey'] as bool?) ?? false,
     journey: [
@@ -178,6 +180,11 @@ class ChatMessage {
   /// older nodes and for outgoing messages.
   final int? relays;
 
+  /// Outgoing, [MsgState.delivered]: how the receipt was proven
+  /// (`Delivered.proof`, protocol 1.18; DESIGN §9.1.2): 0 no proof (an older
+  /// node), 1 MAC under the channel key, 2 MAC under the DM key.
+  final int proof;
+
   /// Outgoing, [MsgState.sent]: the node keeps it in its store until the other
   /// node is heard, since it knows no position for it and has not heard it
   /// lately (`SendQueued.held`, protocol 1.14). Only meaningful while sent.
@@ -203,6 +210,7 @@ class ChatMessage {
     bool? held,
     bool? awaitingKey,
     List<JourneyStep>? journey,
+    int? proof,
   }) => ChatMessage(
     peer: peer,
     outgoing: outgoing,
@@ -218,6 +226,7 @@ class ChatMessage {
     awaitingKey: awaitingKey ?? this.awaitingKey,
     journey: journey ?? this.journey,
     relays: relays,
+    proof: proof ?? this.proof,
   );
 
   /// JSON form.
@@ -233,6 +242,7 @@ class ChatMessage {
     if (replayed) 'replayed': true,
     'rssi': ?rssiDbm,
     'relays': ?relays,
+    if (proof != 0) 'proof': proof,
     if (held) 'held': true,
     if (awaitingKey) 'awaitKey': true,
     if (journey.isNotEmpty) 'jrn': [for (final s in journey) s.toJson()],
@@ -629,13 +639,14 @@ class SosAlertEntry {
 /// Someone acknowledged our SOS.
 class SosAck {
   /// Creates an ack.
-  const SosAck({required this.responder, required this.seq, required this.at});
+  const SosAck({required this.responder, required this.seq, required this.at, this.proof = 0});
 
   /// From [toJson].
   factory SosAck.fromJson(Map<String, Object?> j) => SosAck(
     responder: j['from']! as int,
     seq: j['seq']! as int,
     at: DateTime.fromMillisecondsSinceEpoch(j['at']! as int),
+    proof: (j['proof'] as int?) ?? 0,
   );
 
   /// Who acked.
@@ -647,8 +658,19 @@ class SosAck {
   /// When we got it.
   final DateTime at;
 
+  /// How it was proven (`SosAckReceived.proof`, protocol 1.18; DESIGN §9.1.2):
+  /// 0 unsigned (an older node), 1 signed by a key our node did not hold (it
+  /// shows which key answered, not who), 2 signed by the key our node holds
+  /// for that responder.
+  final int proof;
+
   /// JSON form.
-  Map<String, Object?> toJson() => {'from': responder, 'seq': seq, 'at': at.millisecondsSinceEpoch};
+  Map<String, Object?> toJson() => {
+    'from': responder,
+    'seq': seq,
+    'at': at.millisecondsSinceEpoch,
+    if (proof != 0) 'proof': proof,
+  };
 }
 
 /// Our own SOS.

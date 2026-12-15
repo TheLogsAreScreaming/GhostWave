@@ -143,9 +143,11 @@ class _SosScreenState extends ConsumerState<SosScreen> {
                   else
                     for (final a in own.acks.reversed)
                       ListTile(
-                        leading: Icon(Icons.check_circle, color: GwColors.success),
+                        leading: a.proof == 1
+                            ? const Icon(Icons.help_outline)
+                            : Icon(Icons.check_circle, color: GwColors.success),
                         title: Text(mesh.nameOf(a.responder)),
-                        subtitle: Text('${timeAgo(a.at)} · seq ${a.seq}'),
+                        subtitle: Text('${timeAgo(a.at)} · seq ${a.seq} · ${sosAckProofLabel(a.proof)}'),
                       ),
                   const SizedBox(height: 8),
                   OutlinedButton.icon(

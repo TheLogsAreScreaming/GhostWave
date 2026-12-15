@@ -82,14 +82,29 @@ class _Pending {
   final bool multi;
   final Completer<List<pb.FromRadio>> completer = Completer<List<pb.FromRadio>>();
   final List<pb.FromRadio> replies = <pb.FromRadio>[];
+
+  /// Watchdog of a request that waits longer while the node keeps sending.
+  Timer? watchdog;
+
+  /// Something arrived from the node since [watchdog] was last armed.
+  bool sawData = false;
 }
+
+/// The longest a handshake or list request waits in all while the node keeps
+/// sending (a busy node replaying events, a long contact list). Each quiet
+/// stretch is still limited to the request's own timeout.
+const Duration kMaxExtendedWait = Duration(seconds: 60);
 
 /// A live session. Create it, listen to [events], then call [hello].
 class LinkSession {
   /// Wraps [connection]. Starts reading at once.
-  LinkSession(this._conn, {this.replyTimeout = const Duration(seconds: 8), MonotonicClock clock = appMonotonicClock})
-    : _clock = clock,
-      _openedAt = clock() {
+  LinkSession(
+    this._conn, {
+    this.replyTimeout = const Duration(seconds: 8),
+    this.maxExtendedWait = kMaxExtendedWait,
+    MonotonicClock clock = appMonotonicClock,
+  }) : _clock = clock,
+       _openedAt = clock() {
     _sub = _conn.input.listen(
       _onBytes,
       onError: (Object e) => _shutdown('link error: $e'),
@@ -126,6 +141,9 @@ class LinkSession {
 
   /// Default time to wait for a reply.
   final Duration replyTimeout;
+
+  /// See [kMaxExtendedWait].
+  final Duration maxExtendedWait;
 
   final FrameReader _reader = FrameReader();
   LinkCipher? _tx;
@@ -168,6 +186,7 @@ class LinkSession {
       pb.ToRadio(
         hello: pb.Hello(protocolVersion: kProtocolVersion, clientName: clientName),
       ),
+      extendOnData: true,
     );
     if (r.hasPinChallenge()) {
       final pin = await pinFor?.call();
@@ -195,6 +214,7 @@ class LinkSession {
             pinProof: keys.confirm,
           ),
         ),
+        extendOnData: true,
       );
       // The proof above went out in clear, as it must. Everything after it is
       // sealed, starting with the node's reply.
@@ -213,8 +233,12 @@ class LinkSession {
 
   /// Sends [msg] with a fresh `req_id` and returns the single reply. Throws
   /// [NodeError] if the reply is `Error`.
-  Future<pb.FromRadio> request(pb.ToRadio msg, {Duration? timeout}) async {
-    final replies = await _send(msg, multi: false, timeout: timeout);
+  ///
+  /// With [extendOnData] the timeout is a watchdog: it starts again whenever
+  /// anything arrives from the node, up to [maxExtendedWait] in all. A node
+  /// busy sending other frames is alive, so its reply is worth waiting for.
+  Future<pb.FromRadio> request(pb.ToRadio msg, {Duration? timeout, bool extendOnData = false}) async {
+    final replies = await _send(msg, multi: false, timeout: timeout, extendOnData: extendOnData);
     final r = replies.single;
     if (r.hasError()) throw NodeError(r.error.code, r.error.detail);
     return r;
@@ -222,7 +246,7 @@ class LinkSession {
 
   /// `ListContacts`: every `Contact`, collected until `ContactsEnd`.
   Future<List<pb.Contact>> listContacts() async {
-    final replies = await _send(pb.ToRadio(listContacts: pb.ListContacts()), multi: true);
+    final replies = await _send(pb.ToRadio(listContacts: pb.ListContacts()), multi: true, extendOnData: true);
     final last = replies.last;
     if (last.hasError()) throw NodeError(last.error.code, last.error.detail);
     return [
@@ -233,7 +257,7 @@ class LinkSession {
 
   /// `ListChannels` (protocol 1.1): every `Channel`, collected until `ChannelsEnd`.
   Future<List<pb.Channel>> listChannels() async {
-    final replies = await _send(pb.ToRadio(listChannels: pb.ListChannels()), multi: true);
+    final replies = await _send(pb.ToRadio(listChannels: pb.ListChannels()), multi: true, extendOnData: true);
     final last = replies.last;
     if (last.hasError()) throw NodeError(last.error.code, last.error.detail);
     return [
@@ -242,7 +266,12 @@ class LinkSession {
     ];
   }
 
-  Future<List<pb.FromRadio>> _send(pb.ToRadio msg, {required bool multi, Duration? timeout}) {
+  Future<List<pb.FromRadio>> _send(
+    pb.ToRadio msg, {
+    required bool multi,
+    Duration? timeout,
+    bool extendOnData = false,
+  }) {
     if (isClosed) return Future.error(const LinkClosedException());
     final id = _nextReq;
     _nextReq = _nextReq >= 0x7FFFFFFF ? 1 : _nextReq + 1;
@@ -253,16 +282,42 @@ class LinkSession {
     final p = _Pending(multi: multi);
     _pending[id] = p;
     _conn.write(frame);
-    return p.completer.future.timeout(
-      timeout ?? replyTimeout,
-      onTimeout: () {
+    final wait = timeout ?? replyTimeout;
+    if (!extendOnData) {
+      return p.completer.future.timeout(
+        wait,
+        onTimeout: () {
+          _pending.remove(id);
+          throw const ReplyTimeoutException();
+        },
+      );
+    }
+    // Counted in quiet stretches rather than read from a clock, so it behaves
+    // the same under a fake clock in tests.
+    final maxStretches = wait.inMicroseconds <= 0 ? 1 : (maxExtendedWait.inMicroseconds / wait.inMicroseconds).ceil();
+    var stretches = 0;
+    void arm() {
+      p.sawData = false;
+      p.watchdog = Timer(wait, () {
+        if (p.completer.isCompleted) return;
+        if (p.sawData && ++stretches < maxStretches) {
+          arm();
+          return;
+        }
         _pending.remove(id);
-        throw const ReplyTimeoutException();
-      },
-    );
+        p.completer.completeError(const ReplyTimeoutException());
+      });
+    }
+
+    arm();
+    return p.completer.future;
   }
 
   void _onBytes(List<int> data) {
+    // any bytes, even part of a frame, show the node is alive
+    for (final w in _pending.values) {
+      w.sawData = true;
+    }
     _reader.push(data);
     for (final ev in _reader.drain()) {
       switch (ev) {
@@ -326,6 +381,7 @@ class LinkSession {
     final finished = !p.multi || m.hasContactsEnd() || m.hasChannelsEnd() || m.hasError();
     if (finished) {
       _pending.remove(m.reqId);
+      p.watchdog?.cancel();
       p.completer.complete(p.replies);
     }
   }
@@ -334,6 +390,7 @@ class LinkSession {
     if (_done.isCompleted) return;
     _done.complete(reason);
     for (final p in _pending.values) {
+      p.watchdog?.cancel();
       if (!p.completer.isCompleted) p.completer.completeError(LinkClosedException(reason));
     }
     _pending.clear();

@@ -57,6 +57,7 @@ class MeshState {
     this.historyProblem = HistoryProblem.none,
     this.txOff = false,
     this.telemetry = const {},
+    this.traces = const [],
   });
 
   /// The node this history belongs to (null before the first connect).
@@ -103,6 +104,9 @@ class MeshState {
 
   /// Signal changes of heard nodes, oldest first (the timeline's Signal entries).
   final List<SignalShift> signalLog;
+
+  /// Traceroutes run from this radio, oldest first (at most [kTraceHistoryMax]).
+  final List<PathTrace> traces;
 
   /// Waypoints, ours and others' (see waypoint_actions.dart).
   final WaypointBook waypoints;
@@ -152,6 +156,7 @@ class MeshState {
     WaypointBook? waypoints,
     bool? txOff,
     Map<int, NodeTelemetry>? telemetry,
+    List<PathTrace>? traces,
     HistoryProblem? historyProblem,
   }) => MeshState(
     nodeId: nodeId ?? this.nodeId,
@@ -173,6 +178,7 @@ class MeshState {
     historyProblem: historyProblem ?? this.historyProblem,
     txOff: txOff ?? this.txOff,
     telemetry: telemetry ?? this.telemetry,
+    traces: traces ?? this.traces,
   );
 }
 
@@ -279,6 +285,7 @@ class MeshController extends Notifier<MeshState> {
             signalLog: saved.signalLog,
             waypoints: saved.waypoints,
             telemetry: saved.telemetry,
+            traces: saved.traces,
             historyProblem: saved.problem,
           );
     return true;
@@ -513,10 +520,11 @@ class MeshController extends Notifier<MeshState> {
     }
   }
 
-  /// Whether receipt [d] marks outgoing message [m] delivered now.
+  /// Whether receipt [d] marks outgoing message [m] delivered now, or proves
+  /// an earlier receipt better (protocol 1.18).
   static bool _receiptFor(pb.Delivered d, ChatMessage m) =>
       m.outgoing &&
-      m.state != MsgState.delivered &&
+      (m.state != MsgState.delivered || d.proof > m.proof) &&
       ((d.clientMsgId != 0 && m.clientMsgId == d.clientMsgId) || (d.msgId != 0 && m.msgId == d.msgId));
 
   /// Notes that contact [id] was just heard from (the "seen" time in its chat).
@@ -613,6 +621,7 @@ class MeshController extends Notifier<MeshState> {
                 state: MsgState.delivered,
                 msgId: d.msgId == 0 ? null : d.msgId,
                 rssiDbm: d.hasRssiDbm() ? d.rssiDbm : null,
+                proof: d.proof,
               ),
             );
           }()
@@ -672,15 +681,17 @@ class MeshController extends Notifier<MeshState> {
 
   void _onSosAck(pb.SosAckReceived a) {
     final own = state.ownSos;
-    if (own.acks.any((x) => x.responder == a.responder && x.seq == a.seq)) return;
+    final same = own.acks.where((x) => x.responder == a.responder && x.seq == a.seq).firstOrNull;
+    if (same != null && same.proof >= a.proof) return; // a repeat, no better proven
     state = state.copyWith(
       ownSos: OwnSos(
         active: own.active,
         text: own.text,
         startedAt: own.startedAt,
         acks: [
-          ...own.acks,
-          SosAck(responder: a.responder, seq: a.seq, at: _now()),
+          for (final x in own.acks)
+            if (!identical(x, same)) x,
+          SosAck(responder: a.responder, seq: a.seq, at: same?.at ?? _now(), proof: a.proof),
         ],
       ),
     );
@@ -950,6 +961,9 @@ class MeshController extends Notifier<MeshState> {
     );
   }
 
+  /// A hop's SNR when its radio gave none (TraceResult, protocol 1.20).
+  static const kTraceSnrUnknown = -128;
+
   final Map<int, Completer<PathTrace>> _traceWaits = {};
 
   /// Whether the connected node can trace a path through relays (protocol 1.10).
@@ -981,7 +995,9 @@ class MeshController extends Notifier<MeshState> {
       const Duration(seconds: 55),
       onTimeout: () {
         _traceWaits.remove(node);
-        return PathTrace.unanswered(target: node, at: _now());
+        final t = PathTrace.unanswered(target: node, at: _now());
+        _recordTrace(t);
+        return t;
       },
     );
   }
@@ -990,22 +1006,40 @@ class MeshController extends Notifier<MeshState> {
     final waiting = _traceWaits.remove(r.nodeId);
     if (waiting == null || waiting.isCompleted) return;
     final at = _now();
-    if (!r.answered) {
-      waiting.complete(PathTrace.unanswered(target: r.nodeId, at: at));
-      return;
-    }
-    List<TraceStep> steps(List<int> nodes, List<int> rssi) => [
-      for (var i = 0; i < nodes.length && i < rssi.length; i++) TraceStep(node: nodes[i], rssiDbm: rssi[i]),
+    // 1.20: an SNR per hop, -128 where that radio gave none; lists of another
+    // length (or none, from older nodes) carry no SNR at all
+    List<TraceStep> steps(List<int> nodes, List<int> rssi, List<int> snr) => [
+      for (var i = 0; i < nodes.length && i < rssi.length; i++)
+        TraceStep(
+          node: nodes[i],
+          rssiDbm: rssi[i],
+          snrQdb: snr.length == nodes.length && snr[i] != kTraceSnrUnknown ? snr[i] : null,
+        ),
     ];
-    waiting.complete(
-      PathTrace(
-        target: r.nodeId,
-        answered: true,
-        at: at,
-        out: steps(r.forwardNodes, r.forwardRssiDbm),
-        back: steps(r.backNodes, r.backRssiDbm),
-      ),
-    );
+    final t = r.answered
+        ? PathTrace(
+            target: r.nodeId,
+            answered: true,
+            at: at,
+            out: steps(r.forwardNodes, r.forwardRssiDbm, r.forwardSnrQdb),
+            back: steps(r.backNodes, r.backRssiDbm, r.backSnrQdb),
+          )
+        : PathTrace.unanswered(target: r.nodeId, at: at);
+    _recordTrace(t);
+    waiting.complete(t);
+  }
+
+  void _recordTrace(PathTrace t) {
+    if (!ref.mounted || state.nodeId == null) return;
+    state = state.copyWith(traces: recordTrace(state.traces, t));
+    _save();
+  }
+
+  /// Forgets the saved traceroutes of this radio.
+  void clearTraces() {
+    if (state.traces.isEmpty) return;
+    state = state.copyWith(traces: const []);
+    _save();
   }
 
   /// Whether the connected node's transmitter can be switched from the app
@@ -1438,6 +1472,15 @@ class MeshController extends Notifier<MeshState> {
     if (session != null) await _deliverChannel(session, msg);
   }
 
+  /// Sends [text] to [channel], in labelled parts (`message_split.dart`) if
+  /// it is too long for one radio message. Each part floods on its own, with
+  /// no receipts, so a part can be lost; the channel view joins what arrives.
+  Future<void> sendChannelMessage(String channel, String text, int maxBytes) async {
+    for (final part in splitMessage(text, maxBytes)) {
+      await sendChannelText(channel, part);
+    }
+  }
+
   /// Sends a failed channel message again.
   Future<void> retryChannel(ChannelMessage m) async {
     _updateChannel(m, (cur) => cur.copyWith(state: MsgState.pending, clearError: true));
@@ -1683,6 +1726,7 @@ class MeshController extends Notifier<MeshState> {
       signalLog: _snap.signalLog,
       waypoints: _snap.waypoints,
       telemetry: _snap.telemetry,
+      traces: _snap.traces,
     );
     // a failed write (disk full, app dir gone) must not crash the app; the
     // next change tries again, and the user hears about it if it keeps failing

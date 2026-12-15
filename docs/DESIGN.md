@@ -282,7 +282,8 @@ Each node has a **custody store** (firmware: 64 entries × ≤ 200 bytes = 12.8 
 
 `dst` replies with an `ACK` (40 bytes) in GEO mode toward the data's `src_pos`. Any node
 that overhears the ACK purges its copy of that message from its store and pending queues.
-ACKs are not stored in DTN.
+ACKs are not stored in DTN. From wire revision 2 the ACK carries an 8-byte receipt MAC that
+only the originator can check (§9.1.2).
 
 ### 5.6 Loops and limits
 
@@ -391,6 +392,46 @@ benefit**.
   get there. A neighbor that carries an SOS but is one seq behind isn't re-offered: relays
   re-flood superseding seqs only every 15 min by design, and in simulation re-offering to those
   neighbors tripled beacons and SOS frames.
+- **Offers wait for beacon answers.** Neighbors answer a carrier's beacon with their own,
+  0.2–2 s after hearing it, and the carrier offers as soon as one answer shows a filter that
+  lacks the SOS. Another neighbor out of the carrier's hearing may still be about to answer,
+  and its beacon then collides with the offer at the node it was for. So an offer waits until
+  the answers to the carrier's last beacon are done: its airtime, 2 s of answer jitter (a seek's
+  window for a seek beacon) and one more beacon airtime. A neighbor that lacks the carrier's key
+  also asks for its IDENT 0.5–5 s after hearing that beacon, so the hold runs to 5 s plus an
+  IDENT's airtime: about 5.8 s at the Trail preset, small next to the 60 s a lost offer costs.
+  Offers also wait, checked when the offer would go out, for answers that a node the
+  carrier hears may send while sitting next to the neighbor being offered, out of the
+  carrier's hearing:
+  - to the last DATA or ACK the carrier sent or heard: the next hop's LINK_ACK or the
+    destination's ACK (sent at once), or a geo relay of it (after up to 2 airtimes of
+    contention jitter); the longer of the two, about 2 s for an 83-byte DM. A heard frame
+    counts too: a neighbor relaying the carrier's DM to its destination draws an ACK the
+    carrier may not hear;
+  - to the last beacon the carrier heard: the sender's other neighbors may answer it within
+    2 s, and that beacon is often the one that prompted the offer (about 2.6 s);
+  - to an IDENT the carrier sent to ask a node for its key: the answer comes 0.1–1 s later.
+
+  These were the causes of the intermittent vmesh failure
+  ([SOS_RELIABILITY.md](verification/SOS_RELIABILITY.md)). An offer waits for these answers at
+  most 10 s past its own ready time, so steady traffic cannot keep it off the air. Other frames
+  are not held: only an offer is a single frame whose loss costs a minute or more. Traffic the carrier cannot
+  predict (an IDENT ask prompted by a frame other than our beacon, an answer held back by a
+  rate limit, a third node's own traffic) can still collide; the probe and re-offer recover it.
+- **Weak links are re-checked sooner.** A beacon decoded less than 10 dB (two fading standard
+  deviations) above the demodulation floor most likely rode a lucky fade, and an offer sent
+  back over that link is likely lost. The margin is the SNR over the SF's limit (about −2.5 dB
+  per SF step: −12.5 dB at SF9), or the RSSI over the configured sensitivity when the radio
+  reports no SNR. The offer still goes out, since it costs one frame and may get through, but
+  the next re-offer and its probe come after 15 s (plus up to 25 % jitter) instead of 60 s,
+  when a walking carrier is likely in better range. And a beacon that still lacks the seq is
+  proof the last offer was lost: when it is at least 6 dB stronger than the beacon that offer
+  was made on, the carrier offers again at once (3 s after the last offer went out, so a beacon
+  that crossed it in flight doesn't count). Each neighbor gets at most two such quick re-checks,
+  and they don't count among the four re-offers; after them the normal 60/120/240/480 s backoff
+  applies, so a link that stays at the edge isn't hammered. A quick re-check also skips the
+  "not within 60 s of hearing the seq" rule: the neighbor's beacon already shows the flood
+  didn't reach it, and at worst it drops a duplicate.
 - **Probes.** A stationary neighbor beacons only every 15 min. So each offer to a neighbor
   carrying no SOS, or offer held back by those gaps, schedules a **probe**: a beacon with
   `next_hop` = that neighbor, sent when a re-offer becomes allowed plus up to 25 % jitter. The
@@ -430,7 +471,8 @@ benefit**.
   existing 24 h TTL, and relaying other originators' SOS is unaffected.
 - SOS jumps every transmit queue and bypasses fair-share budgets.
 - Any node marked `responder` (or a gateway) replies with `SOS_ACK` (type 0x07, scoped flood,
-  payload = acked `seq`) to each new `seq`. Phones show a big "help acknowledged by X" banner.
+  payload = acked `seq`; from wire revision 2 also an Ed25519 signature and the responder's key,
+  §9.1.2) to each new `seq`. Phones show a big "help acknowledged by X" banner.
   `SOS_ACK` is flooded but not stored.
 - Rate limit: a node may originate at most 1 SOS per 60 s, so nobody can wedge the
   channel accidentally.
@@ -459,7 +501,8 @@ benefit**.
   without touching the dedup cache, so a forgery can't block the real frame.
   `requireEncryption` drops plaintext DATA.
 - Only DATA is encrypted. ACK, LINK_ACK, BEACON and SOS keep the CRC32-C MIC. IDENT is
-  signed (Ed25519) instead.
+  signed (Ed25519) instead. From wire revision 2, receipts also carry a MAC and SOS_ACK a
+  signature (§9.1.2).
 - **Beacons:** a node with a channel key sets `has_mac` and appends a 4-byte MAC: keyed
   BLAKE2b, truncated, over `src`, `msg_id`, `next_hop`, `fwd_pos` and the body before the MAC.
   It is cheap and stops casual spoofing, nothing stronger: 32 bits can be brute-forced on the
@@ -474,8 +517,127 @@ benefit**.
   EdDSA (BLAKE2b-based) so signatures are plain RFC 8032 Ed25519 that any library can check;
   the host tests include the RFC 8032 §7.1 vector. The RFC 8439 test vector in the host tests
   checks that it interoperates with libsodium's `crypto_aead_chacha20poly1305_ietf`.
-- The nonce is unique only while `(src, msg_id)` is. `msg_id` is random 32-bit, so collisions
-  become likely after ~65 k messages per source and key. Make it a persisted counter before v1.0.
+- **Nonce uniqueness (wire revision 2, §9.1.1).** The nonce is unique only while `(src, msg_id)`
+  is, under each key. Up to revision 1, `msg_id` was a random 32-bit value from a non-cryptographic
+  generator. That had two faults:
+  - Collisions became likely after ~65 k messages per source (birthday bound).
+  - ghostwaved seeded that generator from the node ID alone, so every restart of a Pi node
+    replayed the same `msg_id` sequence. The first DM after each restart reused the first nonce
+    of the previous run under the same key: ChaCha20 keystream reuse, which leaks the XOR of two
+    plaintexts, and Poly1305 key reuse, which allows forgeries. MCU boards seeded it from the
+    hardware RNG and had only the birthday problem.
+
+  From revision 2, every sealed DATA frame (DMs and channel messages) takes its `msg_id` from a
+  per-node counter:
+  - It counts up by one per sealed frame; DMs and channel messages share it.
+  - The node saves a high-water mark 128 ids ahead **before** using any id below it:
+    `<key file>.msgid` on ghostwaved (written to a temporary file, fsynced, renamed); `msgid`
+    in NVS on ESP32; `/gw/msgid` (temporary file and rename) on nRF52. After a restart the
+    counter resumes at the saved mark, so at most 128 ids are skipped and none is reused.
+  - If the mark cannot be saved, the node refuses to send encrypted messages (and counts
+    `msgIdSaveFail`) rather than risk reusing an id.
+  - With no saved mark (first boot after the update, or a port without storage), the counter
+    starts at a random 31-bit point. That is no worse than revision 1, and only for the ids
+    used before the first mark is written.
+  - It stops at 0xFFFFFFFE instead of wrapping: about 4 billion messages, far beyond a node's life.
+  - ghostwaved now seeds its generator from the OS random source; `--rng-seed N` fixes it
+    only to replay a virtual-mesh run.
+  - Unencrypted frames (BEACON, SOS, ACK, DIAG) keep random `msg_id`s: no nonce depends on them.
+
+  The nonce construction and the frame format are unchanged, so revision 1 nodes open revision 2
+  frames, and the reverse, with no negotiation (host test `testMsgIdCounter` opens a revision 2
+  frame with the revision 1 nonce built by hand).
+
+  Remaining limits:
+  - Uniqueness is per `src`. Two nodes that share a channel key and hold colliding 32-bit node
+    IDs (§9.2) could repeat a nonce under that key.
+  - Restoring a key file onto a second machine (or deleting `.msgid` while keeping the key)
+    can repeat ids. Never run two nodes from one identity.
+  - **This change needs an independent cryptographic review before it is relied on.**
+
+### 9.1.1 Wire revisions within version 1
+
+The header's 3-bit version field stays 1, and `decode()` drops any other value. Bumping it would
+split a mixed mesh into two meshes that cannot relay for each other. Changes that older nodes can
+still parse and relay are therefore numbered as **wire revisions** of version 1 (`kWireRevision`
+in `packet.h`):
+
+| Revision | Changes | Older nodes |
+|---|---|---|
+| 1 | the original v1 | — |
+| 2 | Sealed DATA `msg_id` from a saved counter (§9.1). ACK and the destination's LINK_ACK carry an 8-byte receipt MAC; SOS_ACK carries an Ed25519 signature and the responder's key (§9.1.2). | Parse, relay and open every revision 2 frame. They ignore the receipt MAC and the SOS_ACK signature, so they gain no protection from them. |
+
+The client protocol reports how each receipt was proven from minor 18 (`Delivered.proof`,
+`SosAckReceived.proof`, docs/CLIENT_PROTOCOL.md). `firmware/pi/tools/vmesh_interop.sh` runs a
+revision 1 build against a revision 2 build in all four pairings.
+
+### 9.1.2 Authenticated receipts (wire revision 2)
+
+Before revision 2, ACK, LINK_ACK and SOS_ACK carried only the CRC, so anyone in range could show
+"delivered" for a message that never arrived, stop the sender's retries, or show a false "help
+acknowledged".
+
+**Message receipts.**
+- The destination of a sealed DATA frame appends an 8-byte MAC to its end-to-end ACK. It
+  appends the same MAC to the LINK_ACK it sends when the frame was handed straight to it, since
+  that link ack can be the sender's only receipt. The LINK_ACK payload becomes
+  `type, src (4), mac (8)`.
+- The MAC is keyed with the key that opened the frame: the DM key, or the channel key when the
+  sender had no DM key and fell back to it. It is BLAKE2b-64, keyed with
+  `BLAKE2b-256(key, "ghostwave-ack-key-v2")`, over
+  `"ghostwave-ack-v2" || acker || originator || msg_id`. The subkey keeps the AEAD key
+  for the AEAD alone.
+- The originator checks a receipt for its own message **before** changing any state. A
+  receipt that fails is dropped and counted in `ackForged`: it reports nothing, and the
+  message stays in the store for its retries. The proof is reported to the app:
+  - `2` (full): MAC under the DM key.
+  - `1` (partial): MAC under the channel key, which every channel member could forge.
+  - `0` (none): no MAC, as a revision 1 node sends.
+- A message can be reported twice: first unproven (an older node's link ack), then once
+  more if a better-proven receipt follows.
+
+**Downgrade.** A forger could strip the MAC and pose as an older node. Two limits apply:
+- Once a peer has sent one valid DM-key MAC, MAC-less receipts from that peer are refused.
+  This flag is held in RAM only, so the downgrade window reopens after a restart.
+- `requireAckMac` (`ghostwaved --require-ack-mac`) refuses every MAC-less receipt. Use it
+  once every node in the mesh runs revision 2.
+
+**What it does not cover.**
+- Relays hold no key, so they still purge their DTN copies on any ACK they overhear. A forged
+  ACK can still cost a relay's copy, but it no longer fakes the receipt or stops the source's
+  own retries.
+- A LINK_ACK from a relay (not the destination) remains unauthenticated: hop-by-hop links share
+  no key.
+- 64 bits resist online guessing over LoRa. A captured receipt is valid only for its own
+  `msg_id`, which never repeats (§9.1).
+
+**SOS acknowledgements.** SOS is unencrypted on purpose, so that any stranger can help, and a
+responder may never have exchanged keys with the person in trouble. There is no shared key to
+MAC with, so the SOS_ACK is signed instead:
+- The payload is `seq (2) || Ed25519 signature (64) || responder's Ed25519 key (32)`, a
+  121-byte frame. The signature covers
+  `"ghostwave-sosack-v2" || responder || SOS source || seq`.
+- The key travels in the frame so the source can check it without having heard the
+  responder's IDENT. The key must hash to the responder's node ID. If the source already
+  holds a key for that node (pinned, or learned by IDENT), the frame's key must match it.
+- An SOS_ACK with a bad signature or a mismatched key is dropped (`sosAckForged`). An
+  unsigned one, from a revision 1 responder, is still shown, marked unverified: hiding a
+  possibly real acknowledgement is worse for someone in trouble.
+- The source reports the proof:
+  - `2`: signed by the key it already held for that node.
+  - `1`: signed by a key new to it.
+  - `0`: unsigned.
+
+The trade-off: a signature proves *which key* acknowledged, and stops anyone from
+acknowledging in the name of a known contact (a pinned SAR team, a trip partner). It cannot
+prove that an unknown responder is a genuine helper, because anyone can make a key. The app
+must present a proof `1` acknowledgement as "acknowledged by an unknown node", not as help on
+the way. The cost is airtime: about 4.8 times the old 25-byte SOS_ACK, sent up to three times
+per responder per seq. The 32-bit node-ID collision attack (§9.2) also applies to proof `1`
+acknowledgements.
+
+**Both changes need an independent cryptographic review before they are relied on.**
+
 
 ### 9.2 Known weaknesses in v1
 
@@ -492,9 +654,10 @@ benefit**.
   reputation from implicit-ack success rate.
 - Location gossip leaks positions to everyone on the channel. A per-node **privacy mode**
   should publish only a coarse (1 km) position and accept spray-only delivery.
-- E2E `ACK`, `LINK_ACK` and `SOS_ACK` carry only the CRC MIC, so a forged ACK can purge a
-  message from stores and a forged SOS_ACK can show a false "help acknowledged". A truncated
-  MAC under the DM or channel key is the planned fix (as for beacons).
+- Receipts (wire revision 2, §9.1.2): the end-to-end ACK and the destination's LINK_ACK carry a
+  MAC, and SOS_ACK is signed. Relays still cannot check receipts and purge their copies on any
+  ACK, and relay LINK_ACKs stay unauthenticated. Revision 1 nodes, and forgers posing as them,
+  send no MAC unless `requireAckMac` is set.
 
 ### 9.3 Group channels (v1.1)
 
@@ -533,8 +696,9 @@ for DMs once a session exists.
 Specified in [CLIENT_PROTOCOL.md](CLIENT_PROTOCOL.md), schema in `proto/ghostwave.proto`
 (protocol version 1).
 
-- Transports: TCP (Pi daemon, `ghostwaved --client-tcp`, done); BLE (Nordic UART-style
-  service) and USB serial on the MCU boards, planned. All carry the same frames.
+- Transports: TCP (Pi daemon, `ghostwaved --client-tcp`); BLE (a GhostWave GATT service) on
+  the nRF52 boards and, from firmware dev.10, the ESP32 boards; USB serial on the MCU boards
+  (dev.19). All carry the same frames ([CLIENT_PROTOCOL.md](CLIENT_PROTOCOL.md) §1).
 - Framing: `0x94 0xC3 len_lo len_hi version` + protobuf `ToRadio`/`FromRadio`, at most
   180 bytes a frame so one frame fits one BLE write. The same framing idea as Meshtastic,
   so existing serial tooling is easy to adapt, but the schema is ours.
@@ -567,7 +731,8 @@ Identity mapping is explicit (the user pairs contacts). The bridge never forward
   hardware.** Firmware must cap the E22P's 30 dBm output per preset.
 - EU 869.4–869.65 MHz: 500 mW ERP, 10 % duty cycle. Enforced in the MCU firmware (`region eu868`):
   a sliding hour of airtime, counted in RAM, so a reboot forgets it. At the cap, frames wait up to a
-  minute and are then dropped until airtime frees up. As §6.1 says, this includes SOS.
+  minute and are then dropped until airtime frees up. As §6.1 says, this includes SOS. The Pi
+  daemon `ghostwaved` has no duty-cycle limiter: on EU frequencies it is not compliant as it stands.
 
 ---
 
@@ -582,7 +747,7 @@ Identity mapping is explicit (the user pairs contacts). The bridge never forward
 4. The forwarding area helps dense meshes a lot but costs sparse ones some latency (§14).
    The 10-neighbor gate is a first guess.
 5. Bridge identity model.
-6. Not yet implemented in firmware: client protocol. Implemented since v0.1: ChaCha20-Poly1305
+6. The client protocol (§10) is implemented on the Pi daemon and the MCU boards. Implemented since v0.1: ChaCha20-Poly1305
    AEAD for DATA (DM + channel keys), the SOS lane (§8), IDENT (§4.5, including the Pi daemon,
    which generates an Ed25519 identity; peer key files are optional and `--legacy-x25519` keeps
    an old X25519 key, with no IDENT sent), Ed25519 → X25519 secret-key conversion and

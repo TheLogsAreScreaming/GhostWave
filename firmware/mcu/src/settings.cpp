@@ -193,7 +193,7 @@ bool blePinValid(const char* pin) {
 }
 
 void loadBlePin(char out[7]) {
-  std::strcpy(out, kDefaultBlePin);
+  out[0] = 0;
   Nvs nvs(true);
   if (!nvs.ok()) return;
   char b[8] = {0};
@@ -201,9 +201,23 @@ void loadBlePin(char out[7]) {
 }
 
 bool saveBlePin(const char* pin) {
+  if (pin && !pin[0]) {
+    Nvs nvs(false);
+    return nvs.ok() && (nvs->remove("blepin") || !nvs->isKey("blepin"));
+  }
   if (!blePinValid(pin)) return false;
   Nvs nvs(false);
   return nvs.ok() && nvs->putString("blepin", pin) == 6;
+}
+
+uint32_t loadMsgIdLimit() {
+  Nvs nvs(true);
+  return nvs.ok() ? nvs->getUInt("msgid", 0) : 0;
+}
+
+bool saveMsgIdLimit(uint32_t limit) {
+  Nvs nvs(false);   // NVS commits each key on its own
+  return nvs.ok() && nvs->putUInt("msgid", limit) == 4;
 }
 
 void loadDevice(DeviceSettings& d) {

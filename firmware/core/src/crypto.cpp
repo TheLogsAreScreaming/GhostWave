@@ -199,6 +199,65 @@ bool sosCancelCheck(const uint8_t edPub[kKeySize], uint32_t src, uint16_t seq, c
   return crypto_ed25519_check(sig, edPub, msg, n) == 0;
 }
 
+namespace {
+void le32(uint8_t* o, uint32_t v) {
+  for (int i = 0; i < 4; ++i) o[i] = static_cast<uint8_t>(v >> (8 * i));
+}
+constexpr char kAckKeyCtx[] = "ghostwave-ack-key-v2";
+constexpr char kAckCtx[] = "ghostwave-ack-v2";
+constexpr size_t kAckCtxLen = sizeof kAckCtx - 1;
+constexpr char kSosAckCtx[] = "ghostwave-sosack-v2";
+constexpr size_t kSosAckCtxLen = sizeof kSosAckCtx - 1;
+size_t sosAckMsg(uint32_t responder, uint32_t sosSrc, uint16_t seq, uint8_t* out) {
+  std::memcpy(out, kSosAckCtx, kSosAckCtxLen);
+  le32(out + kSosAckCtxLen, responder);
+  le32(out + kSosAckCtxLen + 4, sosSrc);
+  out[kSosAckCtxLen + 8] = static_cast<uint8_t>(seq);
+  out[kSosAckCtxLen + 9] = static_cast<uint8_t>(seq >> 8);
+  return kSosAckCtxLen + 10;
+}
+}  // namespace
+
+void ackMac(const uint8_t key[kKeySize], uint32_t acker, uint32_t originator, uint32_t msgId,
+            uint8_t out[kAckMacSize]) {
+  // a subkey, so the DM / channel key itself only ever keys the AEAD
+  uint8_t sub[kKeySize], msg[kAckCtxLen + 12];
+  crypto_blake2b_keyed(sub, sizeof sub, key, kKeySize, reinterpret_cast<const uint8_t*>(kAckKeyCtx),
+                       sizeof kAckKeyCtx - 1);
+  std::memcpy(msg, kAckCtx, kAckCtxLen);
+  le32(msg + kAckCtxLen, acker);
+  le32(msg + kAckCtxLen + 4, originator);
+  le32(msg + kAckCtxLen + 8, msgId);
+  crypto_blake2b_keyed(out, kAckMacSize, sub, sizeof sub, msg, sizeof msg);
+  crypto_wipe(sub, sizeof sub);
+}
+
+bool ackMacCheck(const uint8_t key[kKeySize], uint32_t acker, uint32_t originator, uint32_t msgId,
+                 const uint8_t mac[kAckMacSize]) {
+  uint8_t want[kAckMacSize];
+  ackMac(key, acker, originator, msgId, want);
+  uint8_t diff = 0;   // constant time
+  for (size_t i = 0; i < kAckMacSize; ++i) diff |= static_cast<uint8_t>(want[i] ^ mac[i]);
+  return diff == 0;
+}
+
+void sosAckSign(const uint8_t seed[kKeySize], uint32_t responder, uint32_t sosSrc, uint16_t seq,
+                uint8_t sig[kSigSize]) {
+  uint8_t s[kKeySize], sk[64], pub[kKeySize], msg[kSosAckCtxLen + 10];
+  std::memcpy(s, seed, kKeySize);
+  crypto_ed25519_key_pair(sk, pub, s);
+  size_t n = sosAckMsg(responder, sosSrc, seq, msg);
+  crypto_ed25519_sign(sig, sk, msg, n);
+  crypto_wipe(sk, sizeof sk);
+}
+
+bool sosAckCheck(const uint8_t edPub[kKeySize], uint32_t responder, uint32_t sosSrc, uint16_t seq,
+                 const uint8_t sig[kSigSize]) {
+  uint8_t msg[kSosAckCtxLen + 10];
+  size_t n = sosAckMsg(responder, sosSrc, seq, msg);
+  return crypto_ed25519_check(sig, edPub, msg, n) == 0;
+}
+
 bool dmKey(const uint8_t mySecret[kKeySize], const uint8_t theirPub[kKeySize], uint8_t out[kKeySize]) {
   static const char kInfo[] = "ghostwave-dm-v1";
   constexpr size_t kInfoLen = sizeof kInfo - 1;

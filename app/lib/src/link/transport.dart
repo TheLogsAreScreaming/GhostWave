@@ -17,6 +17,22 @@ class TransportFatalException implements Exception {
   String toString() => reason;
 }
 
+/// The pairing between phone and node is gone or broken (the node's bonds
+/// were cleared, the phone forgot it, or pairing keeps failing). Only pairing
+/// again fixes it, so the link stops in a "pair again" state.
+class TransportRepairException extends TransportFatalException {
+  /// Creates the exception.
+  const TransportRepairException(super.reason);
+}
+
+/// A transport that can check whether its node is nearby without connecting
+/// (a Bluetooth scan). After repeated failures the link only probes, and
+/// connects again once the node is seen.
+abstract interface class ProbeTransport {
+  /// Whether the node is in range now.
+  Future<bool> probe();
+}
+
 /// One open byte stream to a node.
 abstract interface class TransportConnection {
   /// Bytes from the node. Completes (done) when the link closes.

@@ -16,6 +16,7 @@ import '../link/geo.dart';
 import '../map/offline_maps.dart';
 import '../data/coverage_grid.dart';
 import '../data/coverage_sample.dart';
+import '../data/path_trace.dart';
 import '../data/traffic.dart';
 import 'coverage_screen.dart' show coverageClassColor, coverageLook;
 import 'format.dart';
@@ -409,6 +410,12 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     });
     final focus = _focus;
     final own = mesh.ownPos;
+    final trace = ref.watch(mapTraceProvider);
+    final legs = trace == null ? const <TraceLeg>[] : traceLegs(trace, mesh.nodeId ?? 0, posOf);
+    final drawn = [
+      for (final l in legs)
+        if (l.drawable) l,
+    ];
     final covState = ref.watch(coverageProvider);
     final walk = covState.running ?? covState.walks.firstOrNull;
     final covNow = DateTime.now().toUtc();
@@ -538,6 +545,33 @@ class _MapScreenState extends ConsumerState<MapScreen> {
                       ),
                   ],
                 ),
+              if (drawn.isNotEmpty) ...[
+                PolylineLayer(
+                  polylines: [
+                    for (final l in drawn)
+                      Polyline(
+                        points: _legPoints(l),
+                        color: traceLegColor(l.step.rssiDbm),
+                        strokeWidth: 5,
+                        borderColor: Colors.black87,
+                        borderStrokeWidth: 1,
+                        // the way back dashed, so the two ways tell apart without colour
+                        pattern: l.back ? StrokePattern.dashed(segments: const [12, 8]) : const StrokePattern.solid(),
+                      ),
+                  ],
+                ),
+                MarkerLayer(
+                  markers: [
+                    for (final l in drawn)
+                      Marker(
+                        point: _legLabelAt(l),
+                        width: 112,
+                        height: 34,
+                        child: _LegLabel(leg: l),
+                      ),
+                  ],
+                ),
+              ],
               if (squares.isNotEmpty)
                 PolygonLayer(
                   polygons: [
@@ -732,6 +766,24 @@ class _MapScreenState extends ConsumerState<MapScreen> {
                 ),
               ),
             ),
+          if (trace != null)
+            Positioned(
+              top: focus != null ? 96 : 12,
+              left: 12,
+              right: 88, // clear of the toolbar
+              child: Card(
+                child: ListTile(
+                  leading: const Icon(Icons.alt_route),
+                  title: Text('Trace to ${nameOf(trace.target)}'),
+                  subtitle: Text(traceMapNote(legs.length, drawn.length)),
+                  trailing: IconButton(
+                    tooltip: 'Hide the trace',
+                    icon: const Icon(Icons.close),
+                    onPressed: () => ref.read(mapTraceProvider.notifier).clear(),
+                  ),
+                ),
+              ),
+            ),
           if (focus != null)
             Positioned(
               top: 12,
@@ -848,6 +900,74 @@ class _MapScreenState extends ConsumerState<MapScreen> {
 }
 
 /// A circular badge showing how many nodes have collapsed into one cluster.
+/// What the trace card says under its title: solid out, dashed back, and how
+/// many hops could not be drawn for want of a position.
+String traceMapNote(int legs, int drawn) {
+  if (legs == 0) return 'No answer: the path is unknown, so nothing is drawn.';
+  final missing = legs - drawn;
+  const key = 'Solid: the way out. Dashed: the way back.';
+  if (missing == 0) return key;
+  if (drawn == 0) return 'No hop can be drawn: the nodes on it have no known position.';
+  return '$key ${missing == 1 ? '1 hop is' : '$missing hops are'} not drawn: no known position.';
+}
+
+/// A leg's line colour from its RSSI (the label carries the numbers).
+Color traceLegColor(int rssiDbm) => switch (signalWord(rssiDbm)) {
+  'strong' || 'good' => const Color(0xFF009E73),
+  'fair' => const Color(0xFFE69F00),
+  _ => const Color(0xFFD55E00),
+};
+
+/// The way out and the way back over one link are drawn a little apart, so
+/// both show: each is nudged to its own side of the line between the nodes.
+List<ll.LatLng> _legPoints(TraceLeg l) {
+  final a = l.a!, b = l.b!;
+  final dLat = b.lat - a.lat, dLon = b.lon - a.lon;
+  const k = 0.03; // 3 % of the leg's length, to its left
+  final oLat = -dLon * k, oLon = dLat * k;
+  return [ll.LatLng(a.lat + oLat, a.lon + oLon), ll.LatLng(b.lat + oLat, b.lon + oLon)];
+}
+
+ll.LatLng _legLabelAt(TraceLeg l) {
+  final p = _legPoints(l);
+  // out at 40 % of the way, back at 60 %, so the two labels of a link do not overlap
+  final f = l.back ? 0.6 : 0.4;
+  return ll.LatLng(
+    p[0].latitude + (p[1].latitude - p[0].latitude) * f,
+    p[0].longitude + (p[1].longitude - p[0].longitude) * f,
+  );
+}
+
+class _LegLabel extends StatelessWidget {
+  const _LegLabel({required this.leg});
+
+  final TraceLeg leg;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = leg.step;
+    final snr = s.snrDb;
+    final text = '${leg.back ? 'back' : 'out'} ${s.rssiDbm} dBm${snr == null ? '' : '\n${snrText(snr)}'}';
+    return Semantics(
+      label: '${leg.back ? 'Way back' : 'Way out'} hop: ${hopSignalText(s.rssiDbm, snr)}',
+      excludeSemantics: true,
+      child: Center(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: Theme.of(context).colorScheme.surface.withValues(alpha: 0.9),
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: traceLegColor(s.rssiDbm), width: 1.5),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+            child: Text(text, textAlign: TextAlign.center, style: Theme.of(context).textTheme.labelSmall),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _ClusterMarker extends StatelessWidget {
   const _ClusterMarker({required this.count, required this.color});
 

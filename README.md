@@ -23,18 +23,18 @@ GhostWave is an experimental, independent off-grid mesh protocol—not a Meshtas
 |---|---|
 | Portable protocol core and host tests | Automated builds and tests available |
 | Raspberry Pi daemon / UDP virtual radio | Builds and virtual-mesh demonstration available |
-| Heltec Wireless Tracker V2 / Heltec V3 | PlatformIO compile checks; physical radio operation not verified |
+| Heltec Wireless Tracker V2 / Heltec V3 | PlatformIO compile checks, with the BLE client link (untested on these boards); physical radio operation not verified |
 | RAK4631 (nRF52840) | PlatformIO UF2 build with a BLE client link; physical radio operation not verified ([flashing and bench test](docs/hardware/RAK4631_FLASHING.md)) |
 | T1000-E (nRF52840, LR1110) | PlatformIO UF2 build with BLE, GPS, SOS button and buzzer; physical radio operation not verified ([flashing and bench test](docs/hardware/T1000E_FLASHING.md)) |
-| Phone app (`app/`, Flutter) | Builds in CI (Android APK, iOS without signing); connects over TCP; not tested on a phone |
-| Store-and-forward encrypted DM and SOS | Simulated, but intermittent SOS delivery failures are under investigation |
+| Phone app (`app/`, Flutter) | Builds in CI (Android APK, iOS without signing); connects over TCP, Bluetooth or USB serial; not tested on a phone |
+| Store-and-forward encrypted DM and SOS | Simulated. The hidden-terminal collisions behind the intermittent vmesh SOS failure are fixed in simulation; offers lost at the edge of range are re-checked within about 15–20 s ([SOS_RELIABILITY.md](docs/verification/SOS_RELIABILITY.md)) |
 | Hardware release | **Not ready**; hardware verification and release-readiness checks remain required |
 
 ### Screenshots and demo output
 
 GhostWave is currently primarily a **command-line / serial-console** project, not a finished graphical app. There are no verified UI screenshots checked into this repository. We won't substitute mockups or claim simulator images are hardware screenshots.
 
-To see the working demonstration, run `firmware/pi/tools/vmesh.sh`. It prints the simulated four-node route, encrypted DM receipt, SOS forwarding, and per-node diagnostics. For debugging, run `VMESH_KEEP=1 VMESH_VLOG=1 firmware/pi/tools/vmesh.sh` and inspect the retained logs. The demo can fail intermittently when SOS does not reach every recipient; a passing run is not hardware qualification.
+To see the working demonstration, run `firmware/pi/tools/vmesh.sh`. It prints the simulated four-node route, encrypted DM receipt, SOS forwarding, and per-node diagnostics. For debugging, run `VMESH_KEEP=1 VMESH_VLOG=1 firmware/pi/tools/vmesh.sh` and inspect the retained logs (`VMESH_SEED=N` fixes the random draws). The demo can still fail now and then when two SOS offers in a row are lost ([SOS_RELIABILITY.md](docs/verification/SOS_RELIABILITY.md)); a passing run is not hardware qualification.
 
 **Screenshot contributions:** once a real console or UI session is captured, place the image in `docs/screenshots/` and add a labeled link here with the platform, build, and whether the capture is simulation or hardware. Do not include private keys, location data, or other secrets.
 
@@ -71,7 +71,8 @@ app/                   phone app (Flutter, Android + iOS) over the client link; 
 ## Phone app
 
 [`app/`](app/README.md) is the GhostWave phone app (Flutter, Android + iOS). It connects to a node over
-the client link (TCP to `ghostwaved --client-tcp` today; BLE later) and generates its protocol code from
+the client link (TCP to `ghostwaved --client-tcp`, Bluetooth to the MCU boards, or their USB cable; see
+[CLIENT_PROTOCOL.md §1](docs/CLIENT_PROTOCOL.md)) and generates its protocol code from
 [`proto/ghostwave.proto`](proto/ghostwave.proto). With no radios, run `firmware/pi/tools/vmesh_lan.sh -n 4
 --lan` on a computer and point the app at one of the printed addresses. Android builds (development,
 untested on a phone) are published on
@@ -150,7 +151,7 @@ A (0 km) --- B (1.5 km)  . . . gap . . .  C (9 km) --- D (10.5 km)
 
 The script passes when D prints the decrypted DM and C and D both hold the SOS. A sniffer
 (python3) on the group also records every datagram, and the run fails if the DM text ever went over
-the air in clear. The SOS text is sent in clear by design. Runtime varies; delivery checks may take several minutes, and intermittent SOS delivery failures remain under investigation. A gets no `DELIVERED`, because D's receipt waits on the far side until someone walks back.
+the air in clear. The SOS text is sent in clear by design. Runtime varies; delivery checks may take several minutes, and a run can still fail now and then on two lost SOS offers (docs/verification/SOS_RELIABILITY.md). A gets no `DELIVERED`, because D's receipt waits on the far side until someone walks back.
 Env vars: `VMESH_VLOG=1` logs every frame, `VMESH_KEEP=1` keeps the logs, and `VMESH_IF` and
 `VMESH_PORT` choose the network.
 
@@ -372,8 +373,9 @@ These replace `ghostwaved`'s command-line options. They are saved in NVS:
 word 0x24, CRC on. Channel-busy checks use CAD. **Power:** `power` sets the level at the antenna port.
 On the Tracker V2, the firmware subtracts the KCT8103L front end's gain before setting the SX1262. It
 uses Meshtastic's gain table, which we have not measured. Every board is capped at 22 dBm, the most a
-bare SX1262 can do, until a rule path is chosen (DESIGN §12). Only US 902–928 MHz is supported; the EU
-duty-cycle limiter is not ported yet.
+bare SX1262 can do, until a rule path is chosen (DESIGN §12). US 902–928 MHz is the default; `region
+eu868` selects 869.4625–869.5875 MHz with the 10 % per-hour duty-cycle cap enforced in the firmware, SOS
+included (DESIGN §12). The Pi daemon `ghostwaved` has no duty-cycle limiter.
 
 **Memory:** the router's tables are bounded. The store holds 64 messages and the SOS table 16
 originators. The duplicate-suppression table holds 512 entries, and the neighbor and location tables

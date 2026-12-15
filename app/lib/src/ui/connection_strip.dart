@@ -21,11 +21,16 @@ import 'theme.dart';
   LinkUp() => radio == null ? null : (Icons.settings_input_antenna, 'Using $radio. Tap to switch radios.'),
   LinkIdle() => (Icons.link_off, 'Not connected. Messages wait on this phone.'),
   LinkConnecting() => (Icons.sync, 'Connecting to ${radio ?? 'your radio'}… Messages wait on this phone.'),
+  LinkWaiting(probing: true) => (
+    Icons.bluetooth_searching,
+    'Looking for ${radio ?? 'your radio'} nearby; it connects when seen. Messages wait on this phone.',
+  ),
   LinkWaiting(:final retryIn) => (
     Icons.schedule,
     '${radio ?? 'Radio'} link dropped. Retrying in ${retryIn.inSeconds} s; messages wait on this phone.',
   ),
   LinkNeedsPin() => (Icons.lock_outline, '${radio ?? 'Your radio'} needs its PIN. Messages wait on this phone.'),
+  LinkNeedsRepair() => (Icons.bluetooth_disabled, 'Not connected: pair ${radio ?? 'your radio'} again. Tap for how.'),
   LinkFailed() => (Icons.error_outline, 'Not connected: the link stopped. Tap for what to do.'),
 };
 

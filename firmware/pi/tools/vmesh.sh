@@ -12,11 +12,14 @@
 # Usage: firmware/pi/tools/vmesh.sh [path/to/ghostwaved]
 # Env:   VMESH_PORT (default 47700), VMESH_IF (multicast interface address,
 #        e.g. 127.0.0.1), VMESH_KEEP=1 keeps the work dir, VMESH_VLOG=1 logs
-#        every frame each node hears.
+#        every frame each node sends, hears and decodes, VMESH_SEED=N fixes
+#        each node's router and virtual-radio random draws (--rng-seed,
+#        --vseed); wall-clock timing still varies run to run.
 #
 # The virtual radio models hidden terminals, so B's SOS offer to C is now and
 # then lost in a collision; B probes C and re-offers about a minute later
-# (docs/DESIGN.md §8), well inside the wait below.
+# (docs/DESIGN.md §8), inside the wait below. Two lost offers in a row miss it:
+# docs/verification/SOS_RELIABILITY.md.
 set -u
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -72,6 +75,9 @@ start() {
   local args=(--radio udp --mcast "239.77.0.1:$port" --key "$work/$n.key" --name "$n")
   [ -n "${VMESH_IF:-}" ] && args+=(--vif "$VMESH_IF")
   [ "${VMESH_VLOG:-0}" = 1 ] && args+=(--vlog)
+  if [ -n "${VMESH_SEED:-}" ]; then
+    args+=(--rng-seed $(( VMESH_SEED * 16 + fdnum )) --vseed $(( VMESH_SEED * 16 + fdnum + 8 )))
+  fi
   if [ "$km" = nmea ]; then args+=(--nmea "$work/$n.nmea"); else args+=(--lat "$(lat_at "$km")" --lon "$LON"); fi
   mkfifo "$work/$n.in"
   "$bin" "${args[@]}" "$@" <"$work/$n.in" >"$work/$n.log" 2>&1 &

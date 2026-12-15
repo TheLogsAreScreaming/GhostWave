@@ -3,8 +3,9 @@
 The phone app (Android + iOS, Flutter) for the GhostWave backcountry LoRa mesh. It drives one GhostWave
 node over the **client link** defined in [`docs/CLIENT_PROTOCOL.md`](../docs/CLIENT_PROTOCOL.md) and
 [`proto/ghostwave.proto`](../proto/ghostwave.proto).
-That link is TCP to a Pi or computer (`ghostwaved --client-tcp`), or Bluetooth to a RAK4631 or T1000-E node.
-Heltec boards have no client link over Bluetooth.
+That link is TCP to a Pi or computer (`ghostwaved --client-tcp`), Bluetooth to an MCU board, or that
+board's USB cable. Bluetooth works on the nRF52 boards (RAK4631, T1000-E and the other RAK builds) and,
+from firmware dev.10, on the ESP32 boards (Heltec, LilyGO, XIAO), where it is untested on hardware.
 
 It lives in `app/` of the GhostWave repo, next to the firmware it talks to, and shares no code with
 any other mesh app.
@@ -14,6 +15,7 @@ any other mesh app.
 | Feature | State |
 |---|---|
 | **Connect:** host:port, remembered, Hello handshake, auto-reconnect with backoff | done |
+| **Link supervisor:** the handshake waits longer while the node keeps sending (each quiet stretch 8 s, 60 s in all); Bluetooth scans for the node before every reconnect and never connects to one it can't see; after 5 failures in a row it only scans until the node is seen; a pairing that is gone or keeps failing stops in a "Pair again" state instead of looping the passkey dialog. Backoff 1/2/5/10/20 s, 15 s heartbeat and the 60 s background retry are unchanged. Simulated with a fake Bluetooth layer only, not tried on a phone | done (untested on phones) |
 | **Me:** node ID, name, keys, contact-card QR code (copy as text too) | done |
 | **Contacts:** scan a QR code or paste the card text → `AddContact`; last seen and position from `Neighbor` beacons; "heard nearby" list with "Ask for key" and messages held until the key arrives; key-change warning | done |
 | **Group channels** (node protocol 1.1): create a channel (new random key) and share it by QR code or text (`ghostwave-ch:…`), join by scanning or pasting, channel chat with sender names, leave; best effort (a few hops, no receipts), saved on the phone, offline outbox | done |
@@ -21,7 +23,7 @@ any other mesh app.
 | **Messaging:** unread badges for DMs and channels, tap or long-press to retry a failed message, long-press to copy or delete a message, delete a conversation or clear a channel | done |
 | **Key change:** a contact whose node announced a different key is marked unverified with a prominent warning until you accept the new key (pinned on the node) or keep the old one | done |
 | **Settings** (Me tab, gear): rename the node (`SetName`), reset the app's data, version, licenses (including the bundled fonts) | done |
-| **Chat:** per-contact DM threads, queued → sent → delivered (`SendQueued` / `Delivered`), live UTF-8 byte counter, longer messages split into up to 8 labelled parts over the node's 73-byte limit (each part shows its own state and retries on its own), saved on the phone, offline outbox sent on reconnect, failed messages retry on tap | done |
+| **Chat:** per-contact DM threads, queued → sent → delivered (`SendQueued` / `Delivered`), live UTF-8 byte counter, longer messages split into up to 8 labelled parts over the node's 73-byte limit and joined back into one bubble on receive, with gaps marked (each part shows its own state and retries on its own); channel messages too, over 86 bytes, saved on the phone, offline outbox sent on reconnect, failed messages retry on tap | done |
 | **Map:** own node, contacts, nearby nodes and SOS alerts on OpenStreetMap tiles (online); nearby pins cluster into a badge at low zoom | done |
 | **Replies & reactions** (DMs and channels): swipe a bubble or long-press → Reply; the reply shows a quote of the original, and tapping the quote scrolls to it. Long-press → 👍 ❤️ 😂 😮 ✅ ❗, one per person per message, changeable; counts show under the bubble. Both ride in ordinary message text (`↩Ab3_ text` for a reply, `+👍↩Ab3_` for a reaction, `-↩Ab3_` to take it back; `Ab3_` = 24 bits of SHA-256 over the original's sender ID and mesh message ID), so older apps show them as readable text. Reactions never notify or count as unread. Android message notifications have Reply (typed in the notification, sent without opening the app, through the background connection when it is on) and Mark read; a reply typed while the app is not running is sent the next time that node connects | built, not tried on a phone |
 | **Trip & check-ins** (SOS tab): up to 6 trip contacts; one tap sends I'm OK / At camp / Delayed / Heading back with your position as an encrypted DM (`[Check-in] …`, readable on older apps); delivery per person with send-again; team view with each contact's last check-in, distance and direction, last heard; reminders to check in and overdue warnings as phone notifications while a trip is on | built, not tried on a phone |
@@ -30,6 +32,7 @@ any other mesh app.
 | **Sensor telemetry:** `Telemetry` frames from the node are cached on the phone across reconnects and shown on the status screen; battery % is derived from voltage when the node does not report it directly | done |
 | **Recent nodes:** one-tap reconnect on the Connect screen; "Connected to N1 (9d66916b)" bar above the tabs | done |
 | **Share phone location:** opt-in switch on the Me tab sends the phone's GPS to the node (`SetOwnPosition`) on 50 m of movement, at most every 30 s, while the app is open, and optionally in the background (a second switch, off by default) | done |
+| **Battery saver, phone GPS rest:** with Settings → Battery saver on, positions go on 250 m / 5 min instead of 50 m / 30 s, and once the phone has not moved 25 m for 3 minutes its GPS stream stops; a single fix every 5 minutes watches for a move of 50 m or more, which restarts it, as do opening the app and raising an SOS. Fixes only, no motion sensors or new dependencies | built, not tried on a phone |
 | **Notifications:** new DMs and SOS alerts while the app is in the background and still connected | done |
 | **Background connection (Android, optional):** foreground service keeps the link up with the screen off | built, not tried on a phone |
 | **PIN:** a node on a network asks for its PIN once; the app keeps it in the phone's secure storage, proves it without sending it, and encrypts the link with it | done |
@@ -162,11 +165,11 @@ paid Apple Developer account (TestFlight). That decision is still open. Android 
 
 ## First Bluetooth connection (checklist)
 
-Bluetooth nodes are the RAK4631 and T1000-E builds. The Heltec builds have no client link over Bluetooth.
+Every MCU board build serves the Bluetooth link: the nRF52 boards, and the ESP32 boards from firmware dev.10 (not yet tried on hardware).
 
 1. Flash the node and open its USB serial console at 115200 baud. Check it prints `BLE "GhostWave-xxxx" advertising`.
 2. In the app: Connect → **Find Bluetooth nodes**, and allow Nearby devices. Your node should be listed with its signal.
-3. Tap it. Android asks for a passkey: type `654321`, unless it was changed with `ble pin` on the node.
+3. Tap it. Android asks for a passkey: type the six digits the node shows on its screen or prints on the serial console. Each pairing gets a new random key, unless a fixed one was set with `ble pin` on the node.
 4. The bar above the tabs should say `Connected to GhostWave-xxxx`.
 5. Reconnect test: restart the node, or walk out of range and back. It should reconnect with no passkey and no taps.
 
@@ -238,8 +241,14 @@ happens. Not tried on a phone yet.
   and "Keep sharing in the background" on the Me tab, which is off by default. It uses a foreground service, so it needs
   only the "while using the app" permission, and the notification says "sharing your location". Android only allows this
   when it's turned on with the app open. **It hasn't been tried on a real phone.**
-- **Long messages arrive as separate labelled messages.** "(1/3) …" is plain text in each part, so older apps read them too. The
-  receiving app doesn't join them, and parts can arrive out of order or not at all.
+- **Long messages go in parts.** A direct message over the node's 73-byte limit, or a channel message over 86 bytes,
+  is split into up to 8 parts labelled "(1/3#a7) …": part 1 of 3 of message `a7`, a random tag shared by its parts.
+  The label is plain text, so older apps show each part as it is. This app joins the parts back into one bubble, in
+  order, telling senders apart (in a channel by sender), and marks a gap as "[part 2 of 3 not received yet]". Each part
+  is delivered (and in a DM retried and receipted) on its own, so parts can arrive out of order or not at all; 10 minutes
+  after the newest part with a gap still open it reads "[part 2 of 3 missing]", and what arrived stays shown. A late part
+  still joins within the hour. Replies in a channel must fit one message. Untagged "(1/3) " parts from older apps are
+  not joined.
 - **Contacts come from the node.** A node in radio range becomes a contact on its own once your node
   hears its identity (IDENT; trust on first use, marked with a radio icon). Until then it shows under
   "Heard nearby, waiting for their key". Beacons carry no key, so a heard node can't get a sealed DM yet.

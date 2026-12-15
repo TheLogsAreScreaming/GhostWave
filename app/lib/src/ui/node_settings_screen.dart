@@ -296,22 +296,32 @@ class _NodeSettingsScreenState extends ConsumerState<NodeSettingsScreen> {
           ListTile(
             leading: const Icon(Icons.bluetooth),
             title: const Text('Bluetooth pairing key'),
-            subtitle: Text(s.blePin == '654321' ? '${s.blePin} (the default)' : s.blePin, style: GwText.mono),
+            subtitle: s.blePin.isEmpty
+                ? const Text('New random key for each pairing, shown on the node')
+                : Text('${s.blePin} (fixed)', style: GwText.mono),
             trailing: const Icon(Icons.edit_outlined),
             onTap: () async {
               final v = await _ask(
                 'Bluetooth pairing key',
-                '6 digits',
+                '6 digits, or empty for random',
                 s.blePin,
                 type: TextInputType.number,
-                help: 'Used for new pairings after the node restarts. Phones already paired keep working.',
+                help:
+                    'Empty (the default): the node makes a new key for each pairing and shows it on its screen, or '
+                    'on its USB serial console. A fixed key lets a node without a screen pair away from a computer, '
+                    'but anyone who learns it can pair, and it means older, weaker Bluetooth pairing. Used for new '
+                    'pairings after the node restarts. Phones already paired keep working.',
               );
               if (v == null) return;
-              if (!RegExp(r'^\d{6}$').hasMatch(v.trim())) {
-                if (mounted) showSnack(context, 'The key must be exactly 6 digits');
+              final key = v.trim();
+              if (key.isNotEmpty && !RegExp(r'^\d{6}$').hasMatch(key)) {
+                if (mounted) showSnack(context, 'The key must be exactly 6 digits, or empty for random');
                 return;
               }
-              await _apply(pb.Settings(blePin: v.trim()), 'Pairing key saved');
+              await _apply(
+                pb.Settings(blePin: key),
+                key.isEmpty ? 'Random pairing keys from now on' : 'Pairing key saved',
+              );
             },
           ),
         if (s.screenFitted || s.ledsFitted || s.buttonFitted) const _Section('Device'),

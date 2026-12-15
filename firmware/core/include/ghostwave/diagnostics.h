@@ -63,48 +63,69 @@ inline bool decodeHop(const uint8_t* b, size_t n, Hop& h) {
 
 // ---------------------------------------------------------------- traceroute --
 // The probe collects the path as it goes: each relay appends its node ID and
-// the RSSI it heard the previous transmitter at (5 bytes). The target appends
-// its own record and answers once with a TraceBack carrying that forward list;
-// the TraceBack collects the way back the same way. Every reading is taken by
-// the node that received the frame; nothing is inferred.
+// how well it heard the previous transmitter. The target appends its own
+// record and answers once with a TraceBack carrying that forward list; the
+// TraceBack collects the way back the same way. Every reading is taken by the
+// node that received the frame; nothing is inferred.
 //
 //   0 version | 1 kind | 2 token(4) | 6 origin(4) | 10 target(4)
-//   14 forward count | forward records (id 4, rssi int8)...
+//   14 forward count | forward records...
 //   TraceBack only: back count | back records...
+//
+// Version 1 records: id 4 | rssi int8 dBm (5 bytes).
+// Version 2 records: id 4 | rssi int8 dBm | snr int8 quarter-dB (6 bytes);
+// kSnrUnknown when that radio gave no SNR. Relays and targets keep the
+// version of the frame they received, so a version 1 trace from older
+// firmware is still relayed and answered. An older target cannot decode a
+// version 2 probe: that trace goes unanswered.
 constexpr size_t kTraceHeader = 14;
-constexpr size_t kTraceRecord = 5;
+constexpr uint8_t kTraceV1 = 1, kTraceV2 = 2;
+constexpr int8_t kSnrUnknown = -128;
+inline size_t traceRecord(uint8_t version) { return version == kTraceV2 ? 6 : 5; }
 // Forward records (relays + the target) and back records (relays) together
-// fit a 128-byte frame: 14 + 2 + 5 * (8 + 7) = 91 <= 105 payload bytes.
+// fit a 128-byte frame's 105 payload bytes:
+//   version 1: 14 + 2 + 5 * (8 + 7) = 91;  version 2: 14 + 2 + 6 * (8 + 6) = 100.
 constexpr uint8_t kMaxTraceHops = 8;
-constexpr size_t kMaxTraceBack = kMaxTraceHops - 1;   // the origin adds its own reading locally
+// Relays on the way back; the origin adds its own reading locally.
+inline size_t maxTraceBack(uint8_t version) { return version == kTraceV2 ? kMaxTraceHops - 2 : kMaxTraceHops - 1; }
 
 struct TraceHop {
   uint32_t node = 0;
-  int8_t rssiDbm = 0;   // how strongly `node` heard the frame it received
+  int8_t rssiDbm = 0;              // how strongly `node` heard the frame it received
+  int8_t snrQdb = kSnrUnknown;     // and its SNR, quarter-dB (version 2 only)
 };
 struct Trace {
+  uint8_t version = kTraceV2;
   Kind kind = Kind::Trace;
   uint32_t token = 0, origin = 0, target = 0;
   std::vector<TraceHop> forward, back;
 };
 
 inline int8_t clampDbm(int dbm) { return static_cast<int8_t>(dbm < -128 ? -128 : dbm > 127 ? 127 : dbm); }
+// SNR in dB to quarter-dB, -31.75..+31.75; NaN (no reading) is kSnrUnknown.
+inline int8_t snrQuarterDb(float db) {
+  if (!(db == db)) return kSnrUnknown;
+  const float q = db * 4.f;
+  return static_cast<int8_t>(q <= -127.f ? -127 : q >= 127.f ? 127 : static_cast<int>(q + (q < 0 ? -0.5f : 0.5f)));
+}
 
 inline size_t traceSize(const Trace& t) {
-  return kTraceHeader + 1 + kTraceRecord * t.forward.size() +
-         (t.kind == Kind::TraceBack ? 1 + kTraceRecord * t.back.size() : 0);
+  const size_t r = traceRecord(t.version);
+  return kTraceHeader + 1 + r * t.forward.size() + (t.kind == Kind::TraceBack ? 1 + r * t.back.size() : 0);
 }
 
 // Returns the encoded length, 0 if invalid or too big for `n`.
 inline size_t encodeTrace(const Trace& t, uint8_t* b, size_t n) {
   if (!b || !t.token || !t.origin || !t.target || t.origin == t.target) return 0;
+  if (t.version != kTraceV1 && t.version != kTraceV2) return 0;
   if (t.kind != Kind::Trace && t.kind != Kind::TraceBack) return 0;
-  if (t.forward.size() > kMaxTraceHops || t.back.size() > kMaxTraceBack) return 0;
+  if (t.forward.size() > kMaxTraceHops || t.back.size() > maxTraceBack(t.version)) return 0;
   if (t.kind == Kind::Trace && !t.back.empty()) return 0;
   if (t.kind == Kind::TraceBack && t.forward.empty()) return 0;   // the target's own record at least
   const size_t len = traceSize(t);
   if (n < len) return 0;
-  b[0] = kVersion;
+  const size_t rec = traceRecord(t.version);
+  b[0] = t.version;
   b[1] = static_cast<uint8_t>(t.kind);
   put32(b + 2, t.token);
   put32(b + 6, t.origin);
@@ -115,7 +136,8 @@ inline size_t encodeTrace(const Trace& t, uint8_t* b, size_t n) {
     for (const TraceHop& h : v) {
       put32(b + o, h.node);
       b[o + 4] = static_cast<uint8_t>(h.rssiDbm);
-      o += kTraceRecord;
+      if (rec == 6) b[o + 5] = static_cast<uint8_t>(h.snrQdb);
+      o += rec;
     }
   };
   list(t.forward);
@@ -124,29 +146,32 @@ inline size_t encodeTrace(const Trace& t, uint8_t* b, size_t n) {
 }
 
 inline bool decodeTrace(const uint8_t* b, size_t n, Trace& t) {
-  if (!b || n < kTraceHeader + 1 || b[0] != kVersion || (b[1] != 4 && b[1] != 5)) return false;
+  if (!b || n < kTraceHeader + 1 || (b[0] != kTraceV1 && b[0] != kTraceV2) || (b[1] != 4 && b[1] != 5)) return false;
   Trace v;
+  v.version = b[0];
   v.kind = static_cast<Kind>(b[1]);
   v.token = get32(b + 2);
   v.origin = get32(b + 6);
   v.target = get32(b + 10);
   if (!v.token || !v.origin || !v.target || v.origin == v.target) return false;
+  const size_t rec = traceRecord(v.version);
   size_t o = kTraceHeader;
   auto list = [&](std::vector<TraceHop>& out, size_t max) {
     if (o >= n) return false;
     const size_t c = b[o++];
-    if (c > max || n - o < c * kTraceRecord) return false;
-    for (size_t i = 0; i < c; ++i, o += kTraceRecord) {
+    if (c > max || n - o < c * rec) return false;
+    for (size_t i = 0; i < c; ++i, o += rec) {
       TraceHop h;
       h.node = get32(b + o);
       h.rssiDbm = static_cast<int8_t>(b[o + 4]);
+      if (rec == 6) h.snrQdb = static_cast<int8_t>(b[o + 5]);
       if (!h.node) return false;
       out.push_back(h);
     }
     return true;
   };
   if (!list(v.forward, kMaxTraceHops)) return false;
-  if (v.kind == Kind::TraceBack && (v.forward.empty() || !list(v.back, kMaxTraceBack))) return false;
+  if (v.kind == Kind::TraceBack && (v.forward.empty() || !list(v.back, maxTraceBack(v.version)))) return false;
   if (o != n) return false;
   t = v;
   return true;

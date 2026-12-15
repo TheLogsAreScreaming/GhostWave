@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ghostwave_app/src/data/message_groups.dart';
 import 'package:ghostwave_app/src/data/message_split.dart';
 import 'package:ghostwave_app/src/data/models.dart';
+import 'package:ghostwave_app/src/link/contact_card.dart';
 
 void main() {
   final t0 = DateTime.utc(2026, 11, 11, 12);
@@ -38,7 +39,7 @@ void main() {
 
   test('a missing part is shown as missing', () {
     final parts = splitMessage(long, 73, group: 2);
-    final items = groupThread([msg(parts.first), msg(parts.last, s: 1)]);
+    final items = groupThread([msg(parts.first), msg(parts.last, s: 1)], now: t0);
     final g = items.single as LongMessageItem;
     expect(g.missing, [for (var i = 2; i < parts.length; i++) i]);
     expect(g.text, contains('not received yet'));
@@ -104,5 +105,71 @@ void main() {
     expect(parsePart('(1/9#aa) x'), isNull);
     expect(parsePart('(1/2#zz) x'), isNull);
     expect(parsePart('(1/2#0a) x')!.group, 10);
+  });
+
+  test('an unfinished message stops waiting after the part timeout', () {
+    final parts = splitMessage(long, 73, group: 9);
+    final thread = [msg(parts.first), msg(parts.last, s: 30)];
+    final soon = groupThread(thread, now: t0.add(const Duration(minutes: 5))).single as LongMessageItem;
+    expect(soon.expired, isFalse);
+    expect(soon.text, contains('not received yet'));
+    final late = groupThread(thread, now: t0.add(kPartTimeout + const Duration(minutes: 1))).single as LongMessageItem;
+    expect(late.expired, isTrue);
+    expect(late.text, contains('[part 2 of ${parts.length} missing]'));
+    expect(late.text, startsWith(parsePart(parts.first)!.body), reason: 'what arrived is still shown');
+    // a complete message never expires
+    final whole = groupThread([for (final p in parts) msg(p)], now: t0.add(const Duration(days: 1)));
+    expect((whole.single as LongMessageItem).expired, isFalse);
+  });
+
+  test('every part fits the 73-byte DM limit and the 86-byte channel limit', () {
+    final text = List.generate(60, (i) => 'wörd$i').join(' ');
+    for (final max in [73, 86]) {
+      final parts = splitMessage(text, max);
+      expect(parts.length, inInclusiveRange(2, kMaxMessageParts));
+      for (final p in parts) {
+        expect(utf8Length(p), lessThanOrEqualTo(max));
+      }
+    }
+  });
+
+  group('channel', () {
+    ChannelMessage cm(String text, {int s = 0, int src = 0, bool out = false, MsgState state = MsgState.delivered}) =>
+        ChannelMessage(
+          channel: 'ops',
+          outgoing: out,
+          text: text,
+          at: t0.add(Duration(seconds: s)),
+          src: src,
+          state: state,
+        );
+
+    test('parts are joined per sender: two senders with the same tag stay apart', () {
+      final a = splitMessage(long, 86, group: 0x10), b = splitMessage('$long from b', 86, group: 0x10);
+      final thread = <ChannelMessage>[
+        for (var i = 0; i < a.length; i++) cm(a[i], s: i, src: 0xA),
+        cm('plain', s: 20, src: 0xC),
+        for (var i = 0; i < b.length; i++) cm(b[i], s: 30 + i, src: 0xB),
+      ];
+      final rows = groupChannel(thread, now: t0);
+      expect(rows.map((r) => r.long), [true, false, true]);
+      expect(rows[0].text, long);
+      expect(rows[0].first.src, 0xA);
+      expect(rows[1].text, 'plain');
+      expect(rows[2].text, '$long from b');
+    });
+
+    test('a lost part is marked, and missing after the timeout; states fold to the weakest', () {
+      final parts = splitMessage(long, 86, group: 0x22);
+      final thread = [
+        cm(parts.first, out: true, state: MsgState.sent),
+        cm(parts.last, s: 1, out: true, state: MsgState.failed),
+      ];
+      final r = groupChannel(thread, now: t0.add(const Duration(hours: 1))).single;
+      expect(r.missing, [for (var i = 2; i < parts.length; i++) i]);
+      expect(r.expired, isTrue);
+      expect(r.text, contains('missing'));
+      expect(r.state, MsgState.failed);
+    });
   });
 }

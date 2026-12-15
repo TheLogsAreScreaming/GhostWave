@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../app/mesh_controller.dart';
+import '../app/preferences.dart';
 import '../data/path_trace.dart';
 import '../link/session.dart';
 import 'format.dart';
@@ -19,15 +20,29 @@ String traceSummary(PathTrace t, String Function(int) nameOf) {
       ? '${hops(t.hopsOut)} each way'
       : '${hops(t.hopsOut)} out, ${hops(t.hopsBack)} back';
   final weak = t.weakest;
-  final weakest = weak == null ? '' : ' Weakest link: ${signalText(weak.rssiDbm)} at ${nameOf(weak.node)}.';
+  final weakest = weak == null
+      ? ''
+      : ' Weakest link: ${hopSignalText(weak.rssiDbm, weak.snrDb)} at ${nameOf(weak.node)}.';
   return 'Reached $name: $ways.$weakest';
 }
 
 /// One line per hop: who received, and how strongly, starting from [from].
 List<String> traceHopLines(List<TraceStep> steps, int from, String Function(int) nameOf) => [
   for (var i = 0; i < steps.length; i++)
-    '${nameOf(i == 0 ? from : steps[i - 1].node)} → ${nameOf(steps[i].node)}: heard at ${signalText(steps[i].rssiDbm)}',
+    '${nameOf(i == 0 ? from : steps[i - 1].node)} → ${nameOf(steps[i].node)}: '
+        'heard at ${hopSignalText(steps[i].rssiDbm, steps[i].snrDb)}',
 ];
+
+/// A saved trace's line in the history: when, and how it went.
+String traceHistoryLine(PathTrace t, DateTime now) {
+  final ago = secondsAgo(now.difference(t.at).inSeconds.clamp(0, 1 << 31));
+  if (!t.answered) return '$ago: no answer';
+  final ways = t.hopsOut == t.hopsBack
+      ? '${t.hopsOut} ${t.hopsOut == 1 ? 'hop' : 'hops'} each way'
+      : '${t.hopsOut} out, ${t.hopsBack} back';
+  final weak = t.weakest;
+  return '$ago: $ways${weak == null ? '' : ', weakest ${hopSignalText(weak.rssiDbm, weak.snrDb)}'}';
+}
 
 /// Opens the traceroute screen for [node].
 Future<void> showTraceRoute(BuildContext context, int node) =>
@@ -69,9 +84,18 @@ class _TraceRouteScreenState extends ConsumerState<TraceRouteScreen> {
     }
   }
 
+  void _showOnMap(PathTrace t) {
+    ref.read(mapTraceProvider.notifier).show(t);
+    Navigator.of(context).popUntil((r) => r.isFirst);
+  }
+
   @override
   Widget build(BuildContext context) {
     final mesh = ref.watch(meshProvider);
+    final past = [
+      for (final t in mesh.traces.reversed)
+        if (t.target == widget.node && !identical(t, _result)) t,
+    ];
     final ctl = ref.read(meshProvider.notifier);
     String nameOf(int id) => id == mesh.nodeId ? 'You' : mesh.nameOf(id);
     final name = nameOf(widget.node);
@@ -135,7 +159,41 @@ class _TraceRouteScreenState extends ConsumerState<TraceRouteScreen> {
                         : 'The answer came back a different way. Routes here are not fixed, '
                               'so the next trace may differ too.',
                   ),
+                  if (r.out.every((s) => s.snrQdb == null) && r.back.every((s) => s.snrQdb == null))
+                    const Padding(
+                      padding: EdgeInsets.only(top: GwSpace.xs),
+                      child: Text('No SNR readings: the radios on this path run firmware that does not report them.'),
+                    ),
+                  const SizedBox(height: GwSpace.sm),
+                  OutlinedButton.icon(
+                    onPressed: () => _showOnMap(r),
+                    icon: const Icon(Icons.map_outlined),
+                    label: const Text('Show on map'),
+                  ),
                 ],
+              ],
+              if (past.isNotEmpty) ...[
+                const SectionLabel('Earlier traces'),
+                Card(
+                  child: Column(
+                    children: [
+                      for (final t in past)
+                        ListTile(
+                          dense: true,
+                          leading: Icon(t.answered ? Icons.alt_route : Icons.help_outline),
+                          title: Text(traceHistoryLine(t, DateTime.now())),
+                          trailing: t.answered
+                              ? IconButton(
+                                  tooltip: 'Show on map',
+                                  icon: const Icon(Icons.map_outlined),
+                                  onPressed: () => _showOnMap(t),
+                                )
+                              : null,
+                          onTap: t.answered ? () => setState(() => _result = t) : null,
+                        ),
+                    ],
+                  ),
+                ),
               ],
             ],
           ),

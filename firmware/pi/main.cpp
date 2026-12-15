@@ -7,8 +7,11 @@
 //                          [--nmea FILE]      (NMEA from a file or FIFO, followed like tail -f)
 //                          [--key FILE] [--psk FILE] [--peers FILE] [--legacy-x25519]
 //                          [--require-enc] [--require-beacon-mac] [--responder]
+//                          [--require-ack-mac]  (refuse receipts without a MAC, as
+//                          older nodes send them: DESIGN §9.1.2)
 //        ./ghostwaved --radio udp [--mcast 239.77.0.1:47700] [--vif ADDR] [--vtx-dbm 24]
-//                     [--vgain 2] [--vfade 5] [--vlog] ...   (virtual radio, no hardware)
+//                     [--vgain 2] [--vfade 5] [--vlog] [--vseed N] ...   (virtual radio, no hardware;
+//                     --vseed fixes its fading and capture draws, testing only)
 //        [--beacon-min-s N] [--beacon-max-s N]   testing only: never beacon more
 //                     often than every N s (default 60) / a stationary node
 //                     beacons at least every N s (default 900). vmesh_lan.sh
@@ -20,6 +23,10 @@
 //                     <key file>.pin (mode 600).
 //        [--client-pin PIN]  require this PIN (4-16 digits) on the client link,
 //                     on loopback too. The link is encrypted: docs/CLIENT_PROTOCOL.md §7.
+//        [--rng-seed N]  testing only: fix the router's random source (timing
+//                     jitter), to replay a virtual-mesh run. Default: the OS.
+// <key file>.msgid holds the msg_id high-water mark for encrypted frames
+// (DESIGN §9.1); deleting it while keeping the key risks reusing a nonce.
 // stdin commands:  send <hex-id> <text> | known <hex-id> <lat> <lon> | stats | pos
 //                  keys | peer [<hex-id>] <hex-pubkey> | ident <hex-id>
 //                  sos <text> | sosstop | sosack <hex-id>
@@ -52,6 +59,7 @@
 #include <cctype>
 #include <cerrno>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -95,9 +103,11 @@ struct Options {
   std::string keyFile = "/var/lib/ghostwave/identity.key";
   std::string pskFile, peersFile;
   bool requireEnc = false, requireBeaconMac = false, responder = false, legacyX25519 = false;
+  bool requireAckMac = false;
   std::string clientTcp;   // empty = no client link
   std::string clientPin;   // empty = automatic: required unless on loopback
   uint32_t beaconMinS = 0, beaconMaxS = 0;   // 0 = Config defaults
+  uint64_t rngSeed = 0;    // 0 = from the OS random source; set only to replay a test run
 };
 
 using Key32 = std::array<uint8_t, gw::kKeySize>;
@@ -364,15 +374,32 @@ class StdoutApp : public gw::AppPort {
     std::fflush(stdout);
     if (link) link->onMessage(src, msgId, p);
   }
-  void onDelivered(uint32_t dst, uint32_t msgId) override {
-    std::printf("DELIVERED to %08x id %08x\n", dst, msgId);
+  void onDelivered(uint32_t dst, uint32_t msgId, uint8_t proof) override {
+    std::printf("DELIVERED to %08x id %08x%s\n", dst, msgId, gw::proofNote(proof, false));
     std::fflush(stdout);
-    if (link) link->onDelivered(dst, msgId);
+    if (link) link->onDelivered(dst, msgId, proof);
   }
   void onLinkPing(uint32_t node, bool answered, int forwardDbm, int reverseDbm) override {
     if (link) link->onLinkPing(node, answered, forwardDbm, reverseDbm);
   }
   void onTrace(const gw::TraceResult& r) override {
+    if (!r.answered) {
+      std::printf("trace %08x: no answer (path unknown)\n", r.target);
+    } else {
+      auto list = [](const std::vector<gw::TraceHop>& v) {
+        for (const auto& h : v) {
+          std::printf(" -> %08x (%d dBm", h.node, h.rssiDbm);
+          if (h.snrQdb != -128) std::printf(", SNR %.2f dB", h.snrQdb / 4.0);
+          std::printf(")");
+        }
+      };
+      std::printf("trace %08x: out", r.target);
+      list(r.forward);
+      std::printf("\n  back");
+      list(r.back);
+      std::printf("\n");
+    }
+    std::fflush(stdout);
     if (link) link->onTrace(r);
   }
   void onNeighbor(uint32_t id, const gw::Position& pos, bool isNew) override {
@@ -392,10 +419,10 @@ class StdoutApp : public gw::AppPort {
     std::fflush(stdout);
     if (link) link->onSos(s);
   }
-  void onSosAck(uint32_t responder, uint16_t seq) override {
-    std::printf("SOSACK from %08x for seq %u\n", responder, seq);
+  void onSosAck(uint32_t responder, uint16_t seq, uint8_t proof) override {
+    std::printf("SOSACK from %08x for seq %u%s\n", responder, seq, gw::proofNote(proof, true));
     std::fflush(stdout);
-    if (link) link->onSosAck(responder, seq);
+    if (link) link->onSosAck(responder, seq, proof);
   }
   void onSosCancelled(uint32_t src, uint16_t seq, bool verified) override {
     std::printf("SOS CANCELLED by %08x seq %u%s\n", src, seq, verified ? " (signature checked, alert cleared)"
@@ -590,6 +617,33 @@ static bool writeNameFile(const std::string& path, const std::string& name) {
   return true;
 }
 
+// <key file>.msgid: the msg_id high-water mark (DESIGN §9.1), decimal. Sealed
+// DATA frames take msg_ids below it, so the AEAD nonce src || msg_id never
+// repeats across restarts. Written atomically (fsync, rename) before use.
+static std::string msgIdFileOf(const std::string& keyFile) { return keyFile + ".msgid"; }
+
+static uint32_t readMsgIdFile(const std::string& path) {
+  std::ifstream f(path);
+  unsigned long long v = 0;
+  if (!(f >> v) || v == 0 || v > 0xFFFFFFFFull) return 0;
+  return static_cast<uint32_t>(v);
+}
+
+static bool writeMsgIdFile(const std::string& path, uint32_t limit) {
+  std::string tmp = path + ".tmp";
+  int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+  if (fd < 0) return false;
+  std::string body = std::to_string(limit) + "\n";
+  bool ok = write(fd, body.data(), body.size()) == static_cast<ssize_t>(body.size());
+  ok = fsync(fd) == 0 && ok;
+  close(fd);
+  if (!ok || rename(tmp.c_str(), path.c_str()) != 0) {
+    unlink(tmp.c_str());
+    return false;
+  }
+  return true;
+}
+
 static bool validNodeName(const std::string& name) {
   if (name.size() > gw::kIdentNameMax) return false;
   for (unsigned char c : name)
@@ -625,6 +679,7 @@ int main(int argc, char** argv) {
     else if (a == "--vgain") o.udp.rxGainDb = static_cast<float>(std::atof(next()));
     else if (a == "--vfade") o.udp.fadeSigmaDb = std::atof(next());
     else if (a == "--vlog") o.udp.log = true;
+    else if (a == "--vseed") o.udp.chanSeed = std::strtoull(next(), nullptr, 0);
     else if (a == "--lat") { o.lat = std::atof(next()); o.fixedPos = true; }
     else if (a == "--lon") { o.lon = std::atof(next()); o.fixedPos = true; }
     else if (a == "--key") o.keyFile = next();
@@ -633,7 +688,9 @@ int main(int argc, char** argv) {
     else if (a == "--require-enc") o.requireEnc = true;
     else if (a == "--require-beacon-mac") o.requireBeaconMac = true;
     else if (a == "--responder") o.responder = true;
+    else if (a == "--require-ack-mac") o.requireAckMac = true;
     else if (a == "--legacy-x25519") o.legacyX25519 = true;
+    else if (a == "--rng-seed") o.rngSeed = std::strtoull(next(), nullptr, 0);
     else if (a == "--beacon-min-s" || a == "--beacon-max-s") {
       const char* v = next();
       if (!gw::parseBeaconSeconds(v, a == "--beacon-min-s" ? o.beaconMinS : o.beaconMaxS)) {
@@ -734,6 +791,24 @@ int main(int argc, char** argv) {
   cfg.requireEncryption = o.requireEnc;
   cfg.requireBeaconMac = o.requireBeaconMac;
   cfg.responder = o.responder;
+  cfg.requireAckMac = o.requireAckMac;
+  // Timing jitter and the random msg_ids of unencrypted frames. Fixed only on
+  // request (--rng-seed), to replay a virtual-mesh run.
+  if (o.rngSeed) {
+    cfg.rngSeed = o.rngSeed;
+  } else if (!randomBytes(reinterpret_cast<uint8_t*>(&cfg.rngSeed), sizeof cfg.rngSeed)) {
+    std::fprintf(stderr, "no random source for the router\n");
+    return 1;
+  }
+  {
+    const std::string path = msgIdFileOf(o.keyFile);
+    cfg.msgIdStart = readMsgIdFile(path);   // 0 (none yet): a random start
+    cfg.saveMsgIdLimit = [path](uint32_t limit) {
+      if (writeMsgIdFile(path, limit)) return true;
+      std::fprintf(stderr, "cannot save %s: not sending encrypted messages\n", path.c_str());
+      return false;
+    };
+  }
   std::unique_ptr<HostRadio> radio;
 #ifdef GHOSTWAVE_HAVE_E22P
   if (o.radio == "e22p") radio = makeE22pRadio(o.e22p, cfg.phy);
@@ -902,8 +977,8 @@ int main(int argc, char** argv) {
   for (;;) {
     uint64_t now = nowMs();
     if (link) link->poll(now);
-    float rssi = 0;
-    if (size_t len = radio->receive(buf, sizeof buf, rssi)) router.onReceive(buf, len, rssi, now);
+    float rssi = 0, snr = NAN;
+    if (size_t len = radio->receive(buf, sizeof buf, rssi, snr)) router.onReceive(buf, len, rssi, snr, now);
     if (gps >= 0) {
       char c[128];
       ssize_t n = read(gps, c, sizeof c);

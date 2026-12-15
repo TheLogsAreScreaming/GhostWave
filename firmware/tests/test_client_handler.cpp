@@ -777,6 +777,12 @@ static void testSetTx() {
   CHECK(v.size() == 1 && v[0].kind == FromKind::TraceResult && v[0].answered && v[0].nodeId == 0x77777777 &&
         v[0].fwdNodes == std::vector<uint32_t>({0x11, 0x77777777}) && v[0].fwdRssi == std::vector<int32_t>({-101, -95}) &&
         v[0].backNodes == std::vector<uint32_t>({0x11, 0x22}) && v[0].backRssi == std::vector<int32_t>({-99, -103}));
+  CHECK(v.size() == 1 && v[0].fwdSnr.empty() && v[0].backSnr.empty());   // no hop gave an SNR: as before 1.20
+  tr.forward[1].snrQdb = 22;   // 1.20: one hop's SNR known, the rest kTraceSnrUnknown
+  h.onTrace(tr);
+  v = FakeTransport::drain(c);
+  CHECK(v.size() == 1 && v[0].fwdSnr == std::vector<int32_t>({-128, 22}) &&
+        v[0].backSnr == std::vector<int32_t>({-128, -128}));
   h.onTrace(gw::TraceResult{0x77777777, false, {}, {}});
   v = FakeTransport::drain(c);
   CHECK(v.size() == 1 && !v[0].answered && v[0].fwdNodes.empty() && v[0].backNodes.empty());

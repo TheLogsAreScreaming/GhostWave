@@ -35,7 +35,7 @@ class McuRadio : public RadioPort {
   bool transmit(const uint8_t* buf, size_t len) override;
 
   // Non-blocking: true and fills buf/len/rssi when a good frame was received.
-  bool poll(uint8_t* buf, size_t cap, size_t& len, float& rssiDbm);
+  bool poll(uint8_t* buf, size_t cap, size_t& len, float& rssiDbm, float& snrDb);
 
   // Puts the radio in its lowest-power state, before the node powers off.
   void sleep();

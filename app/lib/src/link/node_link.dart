@@ -49,7 +49,11 @@ final class LinkUp extends LinkState {
 /// The link dropped or could not open; another try is scheduled.
 final class LinkWaiting extends LinkState {
   /// Creates the state.
-  const LinkWaiting(this.target, this.reason, this.retryIn);
+  const LinkWaiting(this.target, this.reason, this.retryIn, {this.probing = false});
+
+  /// After repeated failures: only looking for the node (a Bluetooth scan),
+  /// and connecting once it is seen.
+  final bool probing;
 
   /// Transport label.
   final String target;
@@ -62,7 +66,8 @@ final class LinkWaiting extends LinkState {
 }
 
 /// Stopped for good until the user acts (e.g. protocol version mismatch).
-final class LinkFailed extends LinkState {
+/// [LinkNeedsRepair] is the Bluetooth-pairing case of it.
+class LinkFailed extends LinkState {
   /// Creates the state.
   const LinkFailed(this.target, this.reason);
 
@@ -71,6 +76,15 @@ final class LinkFailed extends LinkState {
 
   /// Why.
   final String reason;
+}
+
+/// The Bluetooth pairing is gone or keeps failing (bond removed on the node
+/// or the phone). Retrying would only repeat the failure and the system's
+/// passkey dialog, so the link stops until the user pairs again. A
+/// [LinkFailed], so everything that handles a stopped link handles this too.
+final class LinkNeedsRepair extends LinkFailed {
+  /// Creates the state.
+  const LinkNeedsRepair(super.target, super.reason);
 }
 
 /// The node wants a PIN we do not have, or ours was wrong. Waits for the user.
@@ -109,6 +123,11 @@ const Duration kHeartbeatEvery = Duration(seconds: 15);
 /// How long a ping may go unanswered before the link counts as dead.
 const Duration kHeartbeatTimeout = Duration(seconds: 10);
 
+/// After this many failed attempts in a row, a transport that can probe
+/// ([ProbeTransport], Bluetooth) only looks for the node at each retry, and
+/// connects when it is seen.
+const int kProbeAfterFailures = 5;
+
 /// The connection manager. Plain Dart; one per app.
 ///
 /// A TCP link can die without either side noticing (phone screen off, Wi-Fi
@@ -125,8 +144,12 @@ class NodeLink {
     this.heartbeatTimeout = kHeartbeatTimeout,
     this.slowRetryAfter = kSlowRetryAfter,
     this.backgroundSlowRetry = kBackgroundSlowRetry,
+    this.probeAfterFailures = kProbeAfterFailures,
     DateTime Function()? clock,
   }) : _now = clock ?? DateTime.now;
+
+  /// See [kProbeAfterFailures].
+  final int probeAfterFailures;
 
   /// See [kSlowRetryAfter].
   final Duration slowRetryAfter;
@@ -287,6 +310,9 @@ class NodeLink {
       unawaited(sub.cancel());
       if (gen != _generation) return;
       _scheduleRetry(gen, 1, reason);
+    } on TransportRepairException catch (e) {
+      await s?.close();
+      if (gen == _generation) _set(LinkNeedsRepair(t.label, e.reason));
     } on TransportFatalException catch (e) {
       await s?.close();
       if (gen == _generation) _set(LinkFailed(t.label, e.reason));
@@ -347,8 +373,28 @@ class NodeLink {
     if (inBackground && _now().difference(since) >= slowRetryAfter && delay < backgroundSlowRetry) {
       delay = backgroundSlowRetry;
     }
-    _set(LinkWaiting(t.label, reason, delay));
-    _retry = Timer(delay, () => unawaited(_attempt(gen, attempt)));
+    final probing = t is ProbeTransport && attempt > probeAfterFailures;
+    _set(LinkWaiting(t.label, reason, delay, probing: probing));
+    _retry = Timer(delay, () => unawaited(probing ? _probe(gen, attempt) : _attempt(gen, attempt)));
+  }
+
+  /// A retry after repeated failures: look for the node first, and connect
+  /// only if it is there. Not seen: wait the same delay and look again.
+  Future<void> _probe(int gen, int attempt) async {
+    final t = _transport;
+    if (t is! ProbeTransport || gen != _generation) return;
+    bool seen;
+    try {
+      seen = await (t as ProbeTransport).probe();
+    } on Object {
+      seen = false;
+    }
+    if (gen != _generation) return;
+    if (seen) {
+      await _attempt(gen, attempt);
+    } else {
+      _scheduleRetry(gen, attempt, 'not seen nearby; looking for it');
+    }
   }
 
   static String _describe(Object e) {

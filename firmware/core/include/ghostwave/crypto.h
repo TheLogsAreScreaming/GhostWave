@@ -78,6 +78,24 @@ bool identCheck(const std::vector<uint8_t>& body, uint32_t src, uint8_t edPub[kK
 void sosCancelSign(const uint8_t seed[kKeySize], uint32_t src, uint16_t seq, uint8_t sig[kSigSize]);
 bool sosCancelCheck(const uint8_t edPub[kKeySize], uint32_t src, uint16_t seq, const uint8_t sig[kSigSize]);
 
+// Receipt MAC (DESIGN §9.1.2, wire revision 2): 8 bytes that the destination
+// of a sealed DATA frame appends to its ACK and to its LINK_ACK, under the key
+// that opened the frame (the DM key, or the channel key it fell back to).
+// BLAKE2b-64 keyed with BLAKE2b-256(key, "ghostwave-ack-key-v2"), over
+// "ghostwave-ack-v2" || acker (4, LE) || originator (4, LE) || msg_id (4, LE).
+constexpr size_t kAckMacSize = 8;
+void ackMac(const uint8_t key[kKeySize], uint32_t acker, uint32_t originator, uint32_t msgId,
+            uint8_t out[kAckMacSize]);
+bool ackMacCheck(const uint8_t key[kKeySize], uint32_t acker, uint32_t originator, uint32_t msgId,
+                 const uint8_t mac[kAckMacSize]);
+
+// Signed SOS_ACK (DESIGN §9.1.2, wire revision 2): an Ed25519 signature over
+// "ghostwave-sosack-v2" || responder (4, LE) || SOS source (4, LE) || seq (2, LE).
+void sosAckSign(const uint8_t seed[kKeySize], uint32_t responder, uint32_t sosSrc, uint16_t seq,
+                uint8_t sig[kSigSize]);
+bool sosAckCheck(const uint8_t edPub[kKeySize], uint32_t responder, uint32_t sosSrc, uint16_t seq,
+                 const uint8_t sig[kSigSize]);
+
 // DM key between us and a peer: BLAKE2b-256(X25519(mySecret, theirPub) ||
 // min(pubs) || max(pubs) || "ghostwave-dm-v1"). Both sides get the same key.
 // Returns false for a low-order peer key (all-zero shared secret).

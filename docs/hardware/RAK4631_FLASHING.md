@@ -89,14 +89,17 @@ saved) or from `setpos <lat> <lon>` (saved). `pos` says which one it is using.
 
 ## 3. Pair a phone
 
-The GhostWave app does not speak BLE yet (a later app release adds it). Until then, you can check
-pairing and the link with Nordic's free **nRF Connect** app (iOS or Android):
+The GhostWave app pairs over Bluetooth itself (Connect → **Find Bluetooth nodes**; see
+`app/README.md`, "First Bluetooth connection"). To check pairing and the link without the app, use
+Nordic's free **nRF Connect** app (iOS or Android):
 
-1. The pairing key is `654321` unless changed with `ble pin`.
+1. Each pairing uses a new random key. With a RAK1921 OLED fitted it is shown there; it is always
+   printed on the USB serial console, so keep the console open. `ble pin <6 digits>` sets a fixed key
+   instead and `ble pin random` goes back.
 2. In nRF Connect, scan and connect to **`GhostWave-xxxx`**, where `xxxx` is the last four hex digits
    of the node ID from `keys`.
 3. Open the service `47570001-…` and tap the subscribe (notify) button on FromRadio `47570003-…`. The
-   phone asks for a pairing code. Type `654321`.
+   phone asks for a pairing code. Type the key the node shows or prints.
 4. The console prints `BLE pairing done, phone bonded`, then `BLE link encrypted`.
 5. Optional: check the link end to end. Write this hex value (a `Hello`, docs/CLIENT_PROTOCOL.md §6)
    to ToRadio `47570002-…`: `94C30C00010801520708011203617070`. A notification arrives on FromRadio

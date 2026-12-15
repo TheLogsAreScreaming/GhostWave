@@ -163,6 +163,16 @@ check(e is not None and isinstance(e.get("relays"), int) and 0 <= e["relays"] <=
 e = a.wait_event(lambda e: e["kind"] == "delivered" and e["msg_id"] == mid, 60)
 check(e is not None and e["client_msg_id"] == CMID and e["dest"] == ib["node_id"],
       "A's client got Delivered with client_msg_id %d" % CMID)
+# A and B hold each other's keys, so B's receipt carries a MAC under the DM key
+# and a revision 2 node reports it as proof 2 (1.18, DESIGN 9.1.2). The first
+# report may come from an unproven path; the best one is what counts.
+best = (e or {}).get("proof", 0)
+while best < 2:
+    more = a.wait_event(lambda x: x["kind"] == "delivered" and x["msg_id"] == mid, 15)
+    if more is None:
+        break
+    best = max(best, more.get("proof", 0))
+check(best == 2, "the receipt is proven with the DM key (1.18): proof %s" % best)
 check(not log_has("A", "hello B, from A") and log_has("B", "MSG from %08x" % ia["node_id"]),
       "stdout logging unchanged: B's log prints the MSG line")
 
@@ -217,8 +227,8 @@ else:   # a slow step above used up the minute: the check would be meaningless
     say("skip  second SOS within a minute (over a minute since SosStart)")
 
 # -------------------------------------------- group channels (protocol 1.1) --
-check(ia.get("protocol_minor") == 17 and ia.get("max_channel_text_bytes") == 86,
-      "NodeInfo: protocol_minor 17, max_channel_text_bytes 86")
+check(ia.get("protocol_minor") == 20 and ia.get("max_channel_text_bytes") == 86,
+      "NodeInfo: protocol_minor 20, max_channel_text_bytes 86")
 PSK = bytes(range(1, 33))
 for cl, who in ((a, "A"), (b, "B")):
     must(cl.request("add_channel", name="e2e crew", psk=PSK)[0]["kind"] == "ok", "%s joins #e2e crew" % who)
@@ -323,6 +333,22 @@ check(r[0]["kind"] == "node_telemetry" and r[0]["uptime_s"] is not None and r[0]
 r = a.request("get_telemetry", node_id=0x0BADF00D)
 check(r[0].get("code_name") == "NOT_FOUND", "GetTelemetry for a node never heard -> NOT_FOUND")
 
+# ------------------------------------------- traceroute with SNR (1.20) --
+r = a.request("traceroute", node_id=ib["node_id"], max_hops=2)
+check(r[0]["kind"] == "ok", "Traceroute A -> B sent")
+tr = a.wait_event(lambda e: e["kind"] == "trace_result", 50)
+if tr is None or not tr["answered"]:
+    check(False, "TraceResult answered (got %r)" % (tr,))
+else:
+    say("  " + g.fmt(tr))
+    ok = True
+    for way in ("forward", "back"):
+        nodes, rssi, snr = tr[way + "_nodes"], tr[way + "_rssi_dbm"], tr.get(way + "_snr_qdb") or []
+        ok &= len(snr) == len(nodes) and all(q != -128 for q in snr)
+        # the virtual radio's SNR is the signal over its -117 dBm noise floor
+        ok &= all(abs(q / 4.0 - (d + 117)) <= 1.0 for d, q in zip(rssi, snr))
+    check(ok, "TraceResult: an SNR for every hop both ways, consistent with its RSSI")
+
 # ---------------------------------------------------- other live events --
 nb = [e for e in a.events + b.events if e["kind"] == "neighbor"]
 say("neighbor events seen: %d (beacons are minutes apart; not required)" % len(nb))
@@ -339,4 +365,4 @@ if failed:
     say("FAIL: %d check(s) failed: %s" % (len(failed), "; ".join(failed)))
     sys.exit(1)
 say("PASS: client link end to end (handshake, contacts, DM + receipt, offline replay, SOS + ack, channels, "
-    "rename, PIN, errors)")
+    "rename, PIN, traceroute, errors)")
