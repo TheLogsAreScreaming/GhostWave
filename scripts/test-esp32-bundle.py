@@ -53,6 +53,17 @@ class BundleTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'unaligned'):
             self.run_bundle()
 
+    def test_classic_esp32_chip(self):
+        self.layout['chip'] = 'esp32'
+        self.run_bundle()
+        manifest = json.loads((self.root / 'out/install.json').read_text())
+        self.assertEqual(manifest['builds'][0]['chipFamily'], 'ESP32')
+
+    def test_unknown_chip_rejected(self):
+        self.layout['chip'] = 'esp32c3'
+        with self.assertRaisesRegex(ValueError, 'chip'):
+            self.run_bundle()
+
 
 if __name__ == '__main__':
     unittest.main()
