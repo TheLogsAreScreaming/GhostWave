@@ -130,7 +130,8 @@ def rewrite_downloads(html: str, version: str) -> str:
 
 def nrf_notes(board, version, commit, run_url, bootloader, sha256) -> str:
     return (f'**Test build.** Built by [CI]({run_url}) from main at {commit[:7]}.\n\n'
-            f'- **Bootloader:** `INFO_UF2.TXT` must say **{bootloader}**. **Pairing key:** `654321`. '
+            f'- **Bootloader:** `INFO_UF2.TXT` must say **{bootloader}**. **Pairing key:** random for each pairing, '
+            'shown on the screen, or on the USB serial console of a board without one. '
             '**Transmit is off** on a fresh board until `tx on`. Settings, identity and `tx on` survive an update.\n\n'
             f'**Flashing:** the [web flasher](https://www.meshmayhem.org/webflasher/), or drag '
             f'`ghostwave-{board}-{version}.uf2` onto the UF2 drive.\n\nSHA-256: `{sha256}`\n')
