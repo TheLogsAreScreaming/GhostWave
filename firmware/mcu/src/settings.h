@@ -57,15 +57,28 @@ bool saveRadio(const Settings& s);   // power, frequency and region
 bool saveFlags(const Settings& s);
 bool saveBle(const Settings& s);
 // The Bluetooth pairing key. Empty, the default: a new random passkey for each
-// pairing, shown on the board's screen and the serial console (LE Secure
-// Connections). 6 digits: that fixed key, set with `ble pin` or from the app,
-// for boards without a screen that must pair away from a computer (legacy
-// pairing, weaker). Kept in its own file so that adding it did not change the
-// settings format boards already have saved. Boards that saved no key used to
-// pair with a public fixed key; they now pair with a random one.
+// pairing, shown on the board's screen and the serial console. 6 digits: that
+// fixed key, set with `ble pin` or from the app, for boards without a screen
+// that must pair away from a computer. Either way pairing is LE Secure
+// Connections with MITM protection; no board does legacy pairing. Kept in its
+// own file so that adding it did not change the settings format boards already
+// have saved. Boards that saved no key used to pair with the public key 654321;
+// they now pair with a random one, and a saved public key is rotated at boot.
 void loadBlePin(char out[7]);       // the saved key, or "" (random per pairing)
 bool saveBlePin(const char* pin);   // 6 digits, or "" to go back to random
 bool blePinValid(const char* pin);  // exactly 6 digits
+// Keys that are published: 654321 (the default until dev.19) and NimBLE's
+// default 123456. Never accepted as a fixed key; rotated at boot if saved.
+inline bool blePinPublic(const char* pin) {
+  if (!pin) return false;
+  const char* const kPublic[] = {"654321", "123456"};
+  for (const char* k : kPublic) {
+    int i = 0;
+    while (i < 6 && pin[i] == k[i]) ++i;
+    if (i == 6 && pin[6] == 0) return true;
+  }
+  return false;
+}
 bool saveName(const Settings& s);
 // Device settings from the app (protocol 1.11), stored apart from Settings so
 // the format boards already saved stays as it is.
@@ -89,6 +102,23 @@ bool savePeer(Settings& s, uint32_t id, const Key32& pub);
 // Hardware RNG (ESP32: with the RF-independent entropy source switched on;
 // nRF52: the RNG peripheral, through the SoftDevice once it is running).
 void secureRandom(uint8_t* out, size_t n);
+
+// A new random fixed pairing key: 6 digits, uniform over 000000..999999
+// (rejection sampling, so no modulo bias), never a public one.
+inline void newBlePin(char out[7]) {
+  uint32_t v;
+  do {
+    uint8_t b[4];
+    secureRandom(b, sizeof b);
+    v = (static_cast<uint32_t>(b[0]) << 24 | static_cast<uint32_t>(b[1]) << 16 | static_cast<uint32_t>(b[2]) << 8 |
+         b[3]) & 0xFFFFFu;   // 20 bits: 0..1048575
+    if (v < 1000000u) {
+      for (int i = 5; i >= 0; --i, v /= 10) out[i] = static_cast<char>('0' + v % 10);
+      out[6] = 0;
+      if (!blePinPublic(out)) return;
+    }
+  } while (true);
+}
 
 // Fills s.secret with a new Ed25519 seed and s.nodeId with its node ID, retrying
 // the rare key whose ID is reserved (DESIGN §3).

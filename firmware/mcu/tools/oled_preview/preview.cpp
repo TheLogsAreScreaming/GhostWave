@@ -47,7 +47,7 @@ int main(int argc, char** argv) {
   View v;
   v.pages = 4;
   v.version = "0.1.0-dev.20";
-  v.passkey = "654321";
+  v.passkey = "482915";   // any example; never a public key
   v.msgFrom = 0xcafe0003;
   v.msg = "At the north trailhead, heading up the ridge. Back by 6.";
   struct Shot {

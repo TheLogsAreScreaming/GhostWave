@@ -2,7 +2,8 @@
 // Adafruit nRF52 core), ESP32 boards in ble_link_esp32.cpp (NimBLE). docs/CLIENT_PROTOCOL.md "BLE transport" is the spec: one
 // custom service, ToRadio written by the app (write with response), FromRadio
 // notified by the node, both carrying the same frames as TCP. LE Secure
-// Connections pairing with a passkey printed on the serial console, bonds in
+// Connections passkey pairing with MITM protection, the passkey shown on the
+// screen and printed on the serial console; legacy pairing is refused. Bonds in
 // internal flash. One app connection at a time.
 //
 // Bluefruit calls back from its own FreeRTOS tasks; those callbacks only copy
@@ -69,6 +70,8 @@ class BleLink : public gw::client::Transport {
   gw::client::FrameReader in_;
   gw::client::FrameChunker out_{kOutCap};
   uint32_t dropped_ = 0;         // frames dropped because the app stopped reading
+  uint32_t legacyRefused_ = 0;   // pairings refused for not being LE Secure Connections
+  uint64_t authSeenMs_ = 0;      // ESP32: when poll() first saw the link encrypted, not yet checked
   std::string name_;
 };
 

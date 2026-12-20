@@ -21,7 +21,7 @@ pb.Settings boardSettings({bool sosAllowed = true}) => pb.Settings(
   channelKeyOn: true,
   requireEncryption: false,
   responder: true,
-  blePin: '654321',
+  blePin: '482915',
   screenOffS: 600,
   leds: true,
   buttonSos: true,
@@ -87,8 +87,15 @@ void main() {
     expect(find.text('New random key for each pairing, shown on the node'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     await show(tester, boardSettings());
-    expect(find.text('654321 (fixed)'), findsOneWidget);
+    expect(find.text('482915 (fixed)'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
+  });
+
+  test('public pairing keys are refused', () {
+    expect(isPublicBlePin('654321'), isTrue);
+    expect(isPublicBlePin('123456'), isTrue);
+    expect(isPublicBlePin('482915'), isFalse);
+    expect(isPublicBlePin(''), isFalse);
   });
 
   testWidgets('button SOS stays off and locked where the board forbids it', (tester) async {
