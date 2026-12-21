@@ -11,7 +11,7 @@ physical-hardware qualification.
 
 1. Merge the installer changes after the Web flasher and Selected board firmware
    packages checks pass. Use a successful **main-branch** board-packages run.
-2. With `gh` authenticated for GhostWave and GhostWave-Releases, stage all 11:
+2. With `gh` authenticated for GhostWave and GhostWave-Releases, stage the boards (nRF52 ones are left out while `NRF52_HOLD` in the script is set):
 
    ```sh
    python3 scripts/publish-board-release.py --run RUN_ID --out /tmp/ghostwave-candidates

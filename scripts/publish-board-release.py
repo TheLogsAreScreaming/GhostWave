@@ -24,6 +24,16 @@ from build_site import uf2_to_bin
 SOURCE = 'TheLogsAreScreaming/GhostWave'
 RELEASES = 'TheLogsAreScreaming/GhostWave-Releases'
 
+# Why nRF52 boards are left out of firmware releases, or '' to release them.
+# release.py follows this too. Clear it once the tests listed in the reason pass.
+NRF52_HOLD = ('LE Secure Connections only pairing (dev.21) has not run on an nRF52 board: '
+              'test random and fixed key pairing, a refused legacy bond, and the next phone after a refusal')
+
+
+def released_boards(catalog, hold=NRF52_HOLD):
+    """The catalog's boards to release: ESP32 only while nRF52 is held."""
+    return [b for b in catalog if not hold or b['packageFormat'] == 'esp32']
+
 
 def gh(*args):
     return subprocess.check_output(['gh', *map(str, args)], text=True)
@@ -51,7 +61,7 @@ def prepare(run_id, out):
     catalog = json.loads((ROOT / 'flasher/board-catalog.json').read_text())['boards']
     configs = {b['id']: b for b in json.loads((ROOT / 'flasher/boards.json').read_text())['boards']}
     releases = []
-    for board in catalog:
+    for board in released_boards(catalog):
         board_id = board['id']
         esp = board['packageFormat'] == 'esp32'
         name = f"ghostwave-{board_id}{'-installer' if esp else ''}-{commit}"
@@ -91,7 +101,10 @@ def prepare(run_id, out):
                          f'Source: https://github.com/{SOURCE}/commit/{commit}\n'
                          f'Build: {run["html_url"]}\n\n'
                          'Compilation and package checks passed. Physical-board flashing, radio operation and recovery are not yet verified. '
-                         'Use the exact board and matching bootloader described in SELECTED_TARGET_REFERENCE.md.\n')
+                         'Use the exact board and matching bootloader described in SELECTED_TARGET_REFERENCE.md.\n\n'
+                         '**Bluetooth pairing:** a phone paired on dev.19 or older, or with a fixed key on dev.20, is refused '
+                         'once after the update and has to pair again. If it does not ask by itself, remove the node from the '
+                         "phone's Bluetooth list. The key is on the screen, or on the USB serial console.\n")
         releases.append({'tag': f'fw-{board_id}-v{version}', 'assets': assets, 'notes': notes})
     return releases
 
@@ -105,6 +118,8 @@ def main():
     if args.out.exists():
         parser.error('--out must be a new directory')
     args.out.mkdir(parents=True)
+    if NRF52_HOLD:
+        print('nRF52 boards held:', NRF52_HOLD)
     releases = prepare(args.run, args.out)
     print(f'Validated {len(releases)} board releases in {args.out}')
     if not args.publish:

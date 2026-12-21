@@ -36,7 +36,7 @@
 #include "ghostwave/client_handler.h"
 #endif
 
-#define GW_FW_VERSION "0.1.0-dev.20"
+#define GW_FW_VERSION "0.1.0-dev.21"
 
 namespace {
 

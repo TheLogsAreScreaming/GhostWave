@@ -2,7 +2,10 @@
 
 Release notes list the merged PRs (scripts/release.py). This file records changes users must act on.
 
-## Unreleased (firmware after 0.1.0-dev.20)
+## Firmware 0.1.0-dev.21
+
+Released for ESP32 boards only. The nRF52 boards stay on 0.1.0-dev.20 until this pairing change has run on
+one of them; dev.20 already pairs securely there unless a fixed key is set with `ble pin`.
 
 ### Bluetooth pairing: LE Secure Connections only
 

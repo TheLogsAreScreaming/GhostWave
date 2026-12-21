@@ -2,6 +2,7 @@
 """Offline tests for scripts/release.py: version detection, UF2 checks, the next
 app version, change lists, site link rewrites and the notes. No network."""
 import importlib.util
+import json
 from pathlib import Path
 import sys
 
@@ -49,6 +50,21 @@ def uf2(payload: bytes) -> bytes:
 main_cpp = 'x\n#define GW_FW_VERSION "0.1.0-dev.9"\ny'
 check(r.firmware_version(main_cpp) == '0.1.0-dev.9', 'reads GW_FW_VERSION')
 raises(lambda: r.firmware_version('no version'), 'no GW_FW_VERSION is an error')
+
+# already released: any board counts, with or without a build suffix
+tags = {'fw-heltec_v3-v0.1.0-dev.21+build.f05676cdb220', 'fw-rak4631-v0.1.0-dev.2'}
+check(r.firmware_released('0.1.0-dev.21', tags), 'a version out for one board only counts as released')
+check(r.firmware_released('0.1.0-dev.2', tags), 'a plain nRF tag counts as released')
+check(not r.firmware_released('0.1.0-dev.20', tags) and not r.firmware_released('0.1.0-dev.1', tags),
+      'dev.20 and dev.1 are not mistaken for dev.2 or dev.21')
+
+# nRF52 hold
+pub = r.load_board_publisher()
+catalog = json.loads((ROOT / 'flasher/board-catalog.json').read_text())['boards']
+held = {b['id'] for b in pub.released_boards(catalog, 'reason')}
+check('heltec_v3' in held and not held & {'rak4631', 't1000e', 't_echo', 'heltec_t114', 'wio_tracker_l1', 'rak_wismesh_pocket'},
+      'a hold keeps ESP32 boards and drops every nRF52 one')
+check(len(pub.released_boards(catalog, '')) == len(catalog), 'no hold releases every board')
 
 # UF2 payload: a version string split across two blocks is still found
 body = b'A' * 250 + b'ghostwave 0.1.0-dev.9 build' + b'B' * 300

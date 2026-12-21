@@ -25,8 +25,10 @@ python3 scripts/release.py --out /tmp/gw-release --site ../meshmayhem-site
 This downloads and checks everything, and publishes nothing:
 
 - **Firmware**, if this commit's version has no release yet. Each nRF UF2 (RAK4631, RAK3401 1 W,
-  T1000-E, WisMesh Tag) must embed that version. The 11 board packages are checked by
-  `publish-board-release.py`. A version that is already released is skipped.
+  T1000-E, WisMesh Tag) must embed that version. The board packages are checked by
+  `publish-board-release.py`. A version that is already released for any board is skipped.
+  **nRF52 boards are held** while `NRF52_HOLD` in `scripts/publish-board-release.py` gives a reason: only
+  ESP32 boards are staged and published. Clear it when the tests it names pass, and bump the version.
 - **App**: the next `app-v0.1.0-dev.N`, with the APK, Windows and macOS builds and `SHA256SUMS`. The
   notes list the PRs merged since the last app release. If main has nothing new since then, it
   stops.
