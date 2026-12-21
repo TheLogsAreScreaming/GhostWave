@@ -40,6 +40,7 @@ void onWrite(uint16_t, BLECharacteristic*, uint8_t* data, uint16_t len) {
 }
 
 void onConnect(uint16_t hdl) {
+  g_weakHdl = BLE_CONN_HANDLE_INVALID;   // handles are reused: an old verdict must not hit this phone
   g_connHdl = hdl;
   ++g_connects;
   if (BLEConnection* c = Bluefruit.Connection(hdl)) {
