@@ -490,7 +490,7 @@ void printHelp() {
       "settings (saved): name [text] | name clear | setpos <lat> <lon> | setpos clear | psk <64 hex> | psk gen | psk off\n"
       "          tx on|off | power <dBm> | freq <MHz> | region us915|eu868 | responder on|off | requireenc on|off | reboot | poweroff\n"
 #if GW_HAS_BLE
-      "app link: ble | ble on|off (saved) | ble clear (forget paired phones) | ble pin [6 digits|random]\n"
+      "app link: ble | ble on|off (saved) | ble clear (forget paired phones) | ble pin [6 digits|new|random]\n"
 #if GW_HAS_OLED
       "screen: display (wake it; it sleeps 10 minutes after the last event)\n"
 #endif
@@ -603,6 +603,10 @@ gw::client::ErrorCode applySettings(const gw::client::SettingsMsg& s, std::strin
   }
   if (s.hasBlePin && !s.blePin.empty() && !gw::mcu::blePinValid(s.blePin.c_str())) {
     err = "ble_pin: exactly 6 digits, or empty for a random key each pairing";
+    return E::BadArgument;
+  }
+  if (s.hasBlePin && gw::mcu::blePinPublic(s.blePin.c_str())) {
+    err = "ble_pin: that key is public; choose another, or empty for a random key each pairing";
     return E::BadArgument;
   }
   const std::string name(s.name.begin(), s.name.end());
@@ -920,13 +924,22 @@ void handleCommand(std::string line) {
       if (pin.empty()) {
         char now[7];
         gw::mcu::loadBlePin(now);
-        if (now[0]) Serial.printf("pairing key %s (fixed; `ble pin random` for a new key each pairing)\n", now);
+        if (now[0]) Serial.printf("pairing key %s (fixed; `ble pin new` for another, `ble pin random` for a new key each pairing)\n", now);
         else Serial.println("pairing key: a new random one each pairing, shown on the screen and here (the default)");
       } else if (pin == "random") {
         Serial.println(gw::mcu::saveBlePin("") ? "saved: a new random key each pairing, takes effect on reboot"
                                                : "save failed");
+      } else if (pin == "new") {
+        char fresh[7];
+        gw::mcu::newBlePin(fresh);
+        if (gw::mcu::saveBlePin(fresh))
+          Serial.printf("new fixed pairing key %s, takes effect on reboot; phones already paired keep working\n", fresh);
+        else
+          Serial.println("save failed");
       } else if (!gw::mcu::blePinValid(pin.c_str())) {
-        Serial.println("the pairing key must be exactly 6 digits, or `random`");
+        Serial.println("the pairing key must be exactly 6 digits, `new` (a random fixed key) or `random`");
+      } else if (gw::mcu::blePinPublic(pin.c_str())) {
+        Serial.println("that key is public, so anyone could pair: choose another, or `ble pin new`");
       } else {
         Serial.println(gw::mcu::saveBlePin(pin.c_str()) ? "saved, takes effect on reboot; phones already paired keep working"
                                                         : "save failed");
@@ -935,7 +948,7 @@ void handleCommand(std::string line) {
       g_ble.clearBonds();
       Serial.println("forgot every paired phone; remove \"GhostWave\" from the phone's Bluetooth list too");
     } else {
-      Serial.println("usage: ble | ble on | ble off | ble clear | ble pin [<6 digits>|random]");
+      Serial.println("usage: ble | ble on | ble off | ble clear | ble pin [<6 digits>|new|random]");
     }
 #endif
   } else if (cmd == "name") {
@@ -1147,6 +1160,21 @@ void startBle() {
   g_link = g_handler.get();   // the USB link works even if BLE fails below
   char pin[7];
   gw::mcu::loadBlePin(pin);
+  if (gw::mcu::blePinPublic(pin)) {
+    // Migration: a board that saved a public key (654321 was the default until
+    // dev.19, and older apps could send it back as the "fixed" key) gets a new
+    // random fixed key, so it stays pairable without a screen, just not by
+    // anyone. Shown here, by `ble pin`, and on the screen while pairing.
+    char fresh[7];
+    gw::mcu::newBlePin(fresh);
+    if (gw::mcu::saveBlePin(fresh)) {
+      std::memcpy(pin, fresh, sizeof pin);
+      Serial.printf("BLE: the saved pairing key was a public one; replaced with %s (`ble pin` shows it)\n", fresh);
+    } else {
+      pin[0] = 0;   // the public key never reaches the stack: random per pairing this boot
+      Serial.println("BLE: the saved pairing key was a public one and could not be replaced; random keys this boot");
+    }
+  }
   if (g_ble.begin(name, g_set.bleOn, pin)) {
     // Pairings left by earlier firmware (Meshtastic, say) share this radio's
     // address, so a phone would reuse its old bond and cached service list and
@@ -1156,6 +1184,7 @@ void startBle() {
       Serial.println("BLE: first boot, cleared pairings from earlier firmware; forget this node on old phones");
     }
     Serial.printf("BLE \"%s\" %s\n", name, g_set.bleOn ? "advertising; pair with the key shown on the screen or printed here (`ble pin`)" : "off (ble on)");
+    if (pin[0]) Serial.printf("BLE pairing key %s (fixed; `ble pin new` to change it)\n", pin);
   } else {
     Serial.println("BLE failed to start");
   }

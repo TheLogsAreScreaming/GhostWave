@@ -49,6 +49,11 @@ Uint8List? parseKeyHex(String text) {
 /// A key as 64 hex characters.
 String keyHex(List<int> key) => key.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
 
+/// Bluetooth pairing keys that are published: 654321 (every node's key until
+/// firmware dev.19) and 123456 (a common stack default). Nodes refuse them as a
+/// fixed key, so the app does too.
+bool isPublicBlePin(String key) => key == '654321' || key == '123456';
+
 /// The connected node's radio and device settings (protocol 1.11): name,
 /// region, frequency, output power, channel key, encryption, SOS responder,
 /// Bluetooth PIN, screen timeout, LEDs and the button.
@@ -309,13 +314,18 @@ class _NodeSettingsScreenState extends ConsumerState<NodeSettingsScreen> {
                 help:
                     'Empty (the default): the node makes a new key for each pairing and shows it on its screen, or '
                     'on its USB serial console. A fixed key lets a node without a screen pair away from a computer, '
-                    'but anyone who learns it can pair, and it means older, weaker Bluetooth pairing. Used for new '
-                    'pairings after the node restarts. Phones already paired keep working.',
+                    'but anyone who learns it can pair, so pick one nobody can guess. Pairing uses Bluetooth LE '
+                    'Secure Connections either way. Used for new pairings after the node restarts. Phones already '
+                    'paired keep working.',
               );
               if (v == null) return;
               final key = v.trim();
               if (key.isNotEmpty && !RegExp(r'^\d{6}$').hasMatch(key)) {
                 if (mounted) showSnack(context, 'The key must be exactly 6 digits, or empty for random');
+                return;
+              }
+              if (isPublicBlePin(key)) {
+                if (mounted) showSnack(context, 'That key is public, so anyone could pair. Choose another');
                 return;
               }
               await _apply(

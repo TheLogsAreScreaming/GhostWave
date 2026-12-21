@@ -30,6 +30,7 @@ volatile uint32_t g_connects = 0, g_disconnects = 0;
 volatile uint16_t g_connHdl = BLE_CONN_HANDLE_INVALID;
 volatile uint8_t g_lastReason = 0;
 char g_pin[7] = "";   // the SoftDevice keeps a pointer to this
+volatile uint16_t g_weakHdl = BLE_CONN_HANDLE_INVALID;   // secured, but not LESC with MITM: poll() hangs up
 
 void onWrite(uint16_t, BLECharacteristic*, uint8_t* data, uint16_t len) {
   xSemaphoreTake(g_rxLock, portMAX_DELAY);
@@ -39,6 +40,7 @@ void onWrite(uint16_t, BLECharacteristic*, uint8_t* data, uint16_t len) {
 }
 
 void onConnect(uint16_t hdl) {
+  g_weakHdl = BLE_CONN_HANDLE_INVALID;   // handles are reused: an old verdict must not hit this phone
   g_connHdl = hdl;
   ++g_connects;
   if (BLEConnection* c = Bluefruit.Connection(hdl)) {
@@ -74,9 +76,19 @@ void onPairComplete(uint16_t, uint8_t status) {
   else Serial.printf("BLE pairing failed (status %u)\n", status);
 }
 
+// Security mode 1 level 4 is LE Secure Connections with MITM protection. The
+// attributes already demand it, so a weaker link reaches nothing; poll() also
+// forgets its bond (legacy pairing, or one left by older firmware) and hangs up
+// so the phone pairs again properly.
 void onSecured(uint16_t hdl) {
   BLEConnection* c = Bluefruit.Connection(hdl);
-  Serial.printf("BLE link encrypted%s\n", c && c->bonded() ? " (bonded phone)" : "");
+  if (!c) return;
+  const ble_gap_conn_sec_mode_t m = c->getSecureMode();
+  if (m.sm == 1 && m.lv >= 4) {
+    Serial.printf("BLE link encrypted (LE Secure Connections)%s\n", c->bonded() ? ", bonded phone" : "");
+  } else {
+    g_weakHdl = hdl;
+  }
 }
 
 }  // namespace
@@ -94,30 +106,41 @@ bool BleLink::begin(const std::string& name, bool enabled, const char* pin) {
   Bluefruit.Periph.setConnectCallback(onConnect);
   Bluefruit.Periph.setDisconnectCallback(onDisconnect);
 
-  // MITM by passkey entry, the node displaying (CLIENT_PROTOCOL §9). By
-  // default no key is set: the SoftDevice draws a random passkey for every
-  // pairing, onPasskey shows it on the screen and the console, and the pairing
-  // is LE Secure Connections. A fixed key (`ble pin`, for boards without a
-  // screen) forces legacy pairing: the SoftDevice cannot do LE Secure
-  // Connections with a static passkey. Bonds go to InternalFS.
+  // LE Secure Connections with MITM by passkey entry, the node displaying
+  // (CLIENT_PROTOCOL §9). By default no key is set: the SoftDevice draws a
+  // random passkey for every pairing and onPasskey shows it on the screen and
+  // the console. A fixed key (`ble pin`, for boards without a screen) is handed
+  // to the SoftDevice as its static passkey directly, not through
+  // Bluefruit.Security.setPIN(), which would also switch LE Secure Connections
+  // off. If a SoftDevice ever paired the legacy way anyway, the link would only
+  // reach security level 3 and the attributes below, which need level 4, stay
+  // shut. Bonds go to InternalFS.
   Bluefruit.Security.setIOCaps(true, false, false);
   Bluefruit.Security.setMITM(true);
   std::strncpy(g_pin, pin ? pin : "", sizeof g_pin - 1);
-  if (g_pin[0] && !Bluefruit.Security.setPIN(g_pin)) Serial.println("BLE: could not set the pairing key");
+  if (g_pin[0]) {
+    ble_opt_t opt;
+    opt.gap_opt.passkey.p_passkey = reinterpret_cast<const uint8_t*>(g_pin);
+    if (sd_ble_opt_set(BLE_GAP_OPT_PASSKEY, &opt) != NRF_SUCCESS) {
+      g_pin[0] = 0;
+      Serial.println("BLE: could not set the fixed pairing key; using a random key for each pairing");
+    }
+  }
   Bluefruit.Security.setPairPasskeyCallback(onPasskey);
   Bluefruit.Security.setPairCompleteCallback(onPairComplete);
   Bluefruit.Security.setSecuredCallback(onSecured);
 
   g_svc.begin();
-  // Every attribute, the notify CCCD included, needs an encrypted MITM link, so
-  // nothing can be read, written or subscribed to before pairing.
+  // Every attribute, the notify CCCD included, needs an LE Secure Connections
+  // link with MITM protection, so nothing can be read, written or subscribed to
+  // before pairing, and never over a legacy pairing.
   g_toRadio.setProperties(CHR_PROPS_WRITE);
-  g_toRadio.setPermission(SECMODE_ENC_WITH_MITM, SECMODE_ENC_WITH_MITM);
+  g_toRadio.setPermission(SECMODE_ENC_WITH_LESC_MITM, SECMODE_ENC_WITH_LESC_MITM);
   g_toRadio.setMaxLen(kMtu - 3);
   g_toRadio.setWriteCallback(onWrite, false);   // straight from the BLE task: it only copies
   g_toRadio.begin();
   g_fromRadio.setProperties(CHR_PROPS_NOTIFY);
-  g_fromRadio.setPermission(SECMODE_ENC_WITH_MITM, SECMODE_NO_ACCESS);
+  g_fromRadio.setPermission(SECMODE_ENC_WITH_LESC_MITM, SECMODE_NO_ACCESS);
   g_fromRadio.setMaxLen(kMtu - 3);
   g_fromRadio.begin();
 
@@ -168,6 +191,10 @@ std::string BleLink::describe() {
                   conn_.hello ? "app session open" : "no Hello yet", static_cast<unsigned>(out_.pendingBytes()),
                   static_cast<unsigned long>(dropped_));
   }
+  if (legacyRefused_) {
+    const size_t n = std::strlen(b);
+    std::snprintf(b + n, sizeof b - n, "; %lu legacy pairing(s) refused", static_cast<unsigned long>(legacyRefused_));
+  }
   return b;
 }
 
@@ -201,6 +228,19 @@ void BleLink::poll(uint64_t now) {
     }
   }
   if (!open_) return;
+
+  if (g_weakHdl != BLE_CONN_HANDLE_INVALID && g_weakHdl == connHdl_) {
+    g_weakHdl = BLE_CONN_HANDLE_INVALID;
+    ++legacyRefused_;
+    xSemaphoreTake(g_rxLock, portMAX_DELAY);
+    g_rx.clear();
+    xSemaphoreGive(g_rxLock);
+    if (BLEConnection* bc = Bluefruit.Connection(connHdl_)) bc->removeBondKey();
+    Serial.println("BLE: refused a pairing that is not LE Secure Connections; forget this node on the phone "
+                   "and pair again");
+    Bluefruit.disconnect(connHdl_);
+    return;
+  }
 
   uint8_t buf[256];
   for (;;) {

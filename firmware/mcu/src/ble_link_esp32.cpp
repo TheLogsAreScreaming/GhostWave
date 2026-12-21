@@ -1,8 +1,9 @@
 // BLE client link on the ESP32 boards (NimBLE-Arduino 1.4). The same service,
 // UUIDs, frames and pairing as the nRF52 link (ble_link.cpp), so the app treats
-// both alike: passkey pairing with MITM, the node displaying a new random key
-// for each pairing (LE Secure Connections), or a fixed key set with `ble pin`
-// (legacy pairing); bonds kept in NVS, one phone at a time.
+// both alike: LE Secure Connections passkey pairing with MITM, the node
+// displaying a new random key for each pairing, or a fixed key set with
+// `ble pin`. Legacy pairing is refused, whatever the key. Bonds kept in NVS,
+// one phone at a time.
 //
 // NimBLE calls back from its host task; those callbacks only copy bytes and
 // bump counters. The handler and router run in poll(), from loop().
@@ -33,7 +34,8 @@ constexpr size_t kRxCap = 2048;           // ~11 full frames
 volatile uint32_t g_rxOverflows = 0;
 volatile uint32_t g_connects = 0, g_disconnects = 0;
 volatile uint16_t g_connHdl = 0xFFFF;
-volatile bool g_secure = false;           // encrypted with MITM: the passkey was checked
+volatile bool g_authed = false;           // encrypted with MITM: the passkey was checked
+volatile bool g_secure = false;           // ... and the bond is LE Secure Connections (checked in poll)
 volatile bool g_bonded = false;
 volatile uint16_t g_mtu = 23;
 uint32_t g_pin = 0;          // fixed key; 0 = a new random one for each pairing
@@ -48,8 +50,26 @@ NimBLECharacteristic* g_fromRadio = nullptr;
 // this callback then supplies the real key and puts it on the screen.
 constexpr uint32_t kAskMeForThePasskey = 123456;
 
+// Whether the bond NimBLE stored for this peer came from LE Secure
+// Connections. NimBLE 1.4 falls back to legacy pairing when the phone does
+// not offer Secure Connections, has no "SC only" switch, and the connection's
+// security state does not say which was used, so the stored bond is the only
+// record of it. NimBLE stores the bond just after the encryption event, so
+// poll() checks it, not onAuthenticationComplete. Unbonded links cannot be
+// checked and are refused.
+bool bondIsSecureConnections(uint16_t hdl) {
+  ble_gap_conn_desc desc;
+  if (ble_gap_conn_find(hdl, &desc) != 0 || !desc.sec_state.bonded) return false;
+  ble_store_key_sec key{};
+  key.peer_addr = desc.peer_id_addr;
+  ble_store_value_sec v{};
+  if (ble_store_read_peer_sec(&key, &v) != 0) return false;
+  return v.sc && v.authenticated;
+}
+
 class ServerCallbacks : public NimBLEServerCallbacks {
   void onConnect(NimBLEServer*, ble_gap_conn_desc* desc) override {
+    g_authed = false;
     g_secure = false;
     g_bonded = false;
     g_mtu = 23;
@@ -61,6 +81,7 @@ class ServerCallbacks : public NimBLEServerCallbacks {
     xSemaphoreTake(g_rxLock, portMAX_DELAY);
     g_rx.clear();   // bytes from the old connection must not reach the next one
     xSemaphoreGive(g_rxLock);
+    g_authed = false;
     g_secure = false;
     g_connHdl = 0xFFFF;
     ++g_disconnects;
@@ -85,16 +106,18 @@ class ServerCallbacks : public NimBLEServerCallbacks {
 #if GW_HAS_OLED
     gw::mcu::oled::clearPasskey();
 #endif
-    g_secure = desc->sec_state.encrypted && desc->sec_state.authenticated;
     g_bonded = desc->sec_state.bonded;
-    if (g_secure) Serial.printf("BLE link encrypted%s\n", g_bonded ? " (bonded phone)" : "");
-    else Serial.println("BLE pairing failed or not authenticated: the link stays closed");
+    g_authed = desc->sec_state.encrypted && desc->sec_state.authenticated;
+    if (!g_authed) Serial.println("BLE pairing failed or not authenticated: the link stays closed");
   }
 };
 
 class ToRadioCallbacks : public NimBLECharacteristicCallbacks {
   void onWrite(NimBLECharacteristic* c) override {
-    if (!g_secure) return;   // the stack already refuses unauthenticated writes; belt and braces
+    // The stack already refuses unauthenticated writes; belt and braces. Bytes
+    // written before poll() has checked for Secure Connections wait in g_rx
+    // and are thrown away if the check fails.
+    if (!g_authed) return;
     NimBLEAttValue v = c->getValue();
     xSemaphoreTake(g_rxLock, portMAX_DELAY);
     if (g_rx.size() + v.length() <= kRxCap) g_rx.insert(g_rx.end(), v.data(), v.data() + v.length());
@@ -118,9 +141,10 @@ bool BleLink::begin(const std::string& name, bool enabled, const char* pin) {
   NimBLEDevice::init(name_);
   NimBLEDevice::setMTU(kMtu);
   NimBLEDevice::setPower(ESP_PWR_LVL_P3);
-  // Bond, MITM. A random key per pairing allows LE Secure Connections; a fixed
-  // key means legacy pairing, as on the nRF52 (CLIENT_PROTOCOL §9).
-  NimBLEDevice::setSecurityAuth(true, true, !g_fixedPin);
+  // Bond, MITM, LE Secure Connections, with a random or a fixed key alike
+  // (CLIENT_PROTOCOL §9). A phone that only offers legacy pairing gets a
+  // legacy bond, which poll() refuses (bondIsSecureConnections).
+  NimBLEDevice::setSecurityAuth(true, true, true);
   NimBLEDevice::setSecurityIOCap(BLE_HS_IO_DISPLAY_ONLY);
   NimBLEDevice::setSecurityPasskey(kAskMeForThePasskey);
 
@@ -184,10 +208,15 @@ std::string BleLink::describe() {
                   conn_.hello ? "app session open" : "no Hello yet", static_cast<unsigned>(out_.pendingBytes()),
                   static_cast<unsigned long>(dropped_));
   }
+  if (legacyRefused_) {
+    const size_t n = std::strlen(b);
+    std::snprintf(b + n, sizeof b - n, "; %lu legacy pairing(s) refused", static_cast<unsigned long>(legacyRefused_));
+  }
   return b;
 }
 
 void BleLink::resetConn() {
+  authSeenMs_ = 0;
   conn_ = gw::client::Conn();
   conn_.peer = "ble";
   in_ = gw::client::FrameReader();
@@ -217,6 +246,32 @@ void BleLink::poll(uint64_t now) {
     }
   }
   if (!open_) return;
+
+  if (g_authed && !g_secure) {
+    // Encrypted with MITM; now make sure it was not legacy pairing (or a bond
+    // left by older firmware that paired that way), whose key can be cracked
+    // from a recording of the pairing.
+    if (!authSeenMs_) authSeenMs_ = now ? now : 1;
+    if (bondIsSecureConnections(connHdl_)) {
+      g_secure = true;
+      authSeenMs_ = 0;
+      Serial.printf("BLE link encrypted (LE Secure Connections)%s\n", g_bonded ? ", bonded phone" : "");
+    } else if (now - authSeenMs_ > 2000) {
+      authSeenMs_ = 0;
+      g_authed = false;
+      ++legacyRefused_;
+      xSemaphoreTake(g_rxLock, portMAX_DELAY);
+      g_rx.clear();
+      xSemaphoreGive(g_rxLock);
+      ble_gap_conn_desc desc;
+      if (ble_gap_conn_find(connHdl_, &desc) == 0) ble_store_util_delete_peer(&desc.peer_id_addr);
+      Serial.println("BLE: refused a pairing that is not LE Secure Connections; forget this node on the phone "
+                     "and pair again");
+      g_server->disconnect(connHdl_);
+      return;
+    }
+  }
+  if (!g_secure) return;   // nothing in or out before the check passes
 
   uint8_t buf[256];
   for (;;) {
