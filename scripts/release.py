@@ -8,8 +8,9 @@ From one commit on main (default: main's head) whose CI, App and board-package
 runs all passed, it:
 
 1. Firmware, if this commit's GW_FW_VERSION has no release yet: the nRF UF2s
-   from the CI run (each checked to embed that version), plus the 11 board
+   from the CI run (each checked to embed that version), plus the board
    packages via publish-board-release.py. An unchanged version is skipped.
+   While NRF52_HOLD in publish-board-release.py is set, only ESP32 boards.
 2. App: the next app-v0.1.0-dev.N with the APK, Windows and macOS builds,
    SHA256SUMS, and notes listing the PRs merged since the last app release.
 3. Web flasher: rebuilt with flasher/build_site.py and checked with verify_site.py.
@@ -81,6 +82,13 @@ def uf2_payload(data: bytes) -> bytes:
         size = int.from_bytes(block[16:20], 'little')
         out += block[32:32 + size]
     return bytes(out)
+
+
+def firmware_released(version, tags) -> bool:
+    """Whether any board has [version] out. One board is enough: a version held
+    for some boards is not topped up later, the next version covers them."""
+    tag = re.compile(rf'fw-.+-v{re.escape(version)}(\+.*)?')
+    return any(tag.fullmatch(t) for t in tags)
 
 
 def next_app_version(tags) -> str:
@@ -209,12 +217,15 @@ def firmware_to_release(commit, tags):
     """This commit's firmware version, and whether it still needs releasing."""
     src = api(f'repos/{SOURCE}/contents/firmware/mcu/src/main.cpp?ref={commit}')
     version = firmware_version(base64.b64decode(src['content']).decode())
-    return version, not any(f'fw-{b}-v{version}' in tags for b in NRF_UF2)
+    return version, not firmware_released(version, tags)
 
 
 def stage_firmware(commit, version, runs, tags, out: Path):
     plan = []
-    for board, bootloader in NRF_UF2.items():
+    publisher = load_board_publisher()
+    if publisher.NRF52_HOLD:
+        print('firmware: nRF52 boards held:', publisher.NRF52_HOLD)
+    for board, bootloader in ({} if publisher.NRF52_HOLD else NRF_UF2).items():
         files = download(runs['ci']['id'], f'ghostwave-{board}-uf2', out / 'uf2' / board)
         uf2 = next(f for f in files if f.suffix == '.uf2')
         raw = uf2.read_bytes()
@@ -227,7 +238,7 @@ def stage_firmware(commit, version, runs, tags, out: Path):
         notes.write_text(nrf_notes(board, version, commit, runs['ci']['html_url'], bootloader, sha))
         plan.append({'tag': f'fw-{board}-v{version}', 'assets': [asset], 'notes': notes})
         print(f'firmware {board}: {version} checked, sha256 {sha[:12]}…')
-    boards = load_board_publisher().prepare(runs['boards']['id'], out / 'boards')
+    boards = publisher.prepare(runs['boards']['id'], out / 'boards')
     if any(r['tag'] in tags for r in boards):
         raise ValueError('a board package tag already exists')
     print(f'firmware: {len(boards)} board packages checked')
