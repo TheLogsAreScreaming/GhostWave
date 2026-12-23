@@ -2,6 +2,26 @@
 
 Release notes list the merged PRs (scripts/release.py). This file records changes users must act on.
 
+## Firmware 0.1.0-dev.22
+
+Released for ESP32 boards only. The nRF52 boards stay on 0.1.0-dev.20.
+
+### Firmware updates from the app (ESP32 boards)
+
+- The app can send new firmware to an ESP32 board over the link it is already on (Settings, Update
+  firmware). The board keeps its current firmware until the new one has arrived in full and passed its
+  checks (size, SHA-512, board name). A new firmware that does not start with a working radio is undone
+  at the next restart, and the board runs the old one again.
+- The first move to dev.22 is by USB: older firmware cannot receive an update from the app.
+- An update is refused during an SOS, with the battery under 20 %, and from any connection other than
+  the one that started it. nRF52 boards report no update support and stay USB only.
+
+### Migration
+
+- After an update from the app, the running firmware may sit in the second app slot. Flash by USB with
+  the whole image (the web flasher and `pio run -t upload` do this), not only the app part at 0x10000.
+- Details: docs/CLIENT_PROTOCOL.md §11 and docs/hardware/BLE_FIRMWARE_UPDATE.md.
+
 ## Firmware 0.1.0-dev.21
 
 Released for ESP32 boards only. The nRF52 boards stay on 0.1.0-dev.20 until this pairing change has run on
