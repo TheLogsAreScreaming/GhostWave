@@ -39,7 +39,9 @@ constexpr uint8_t kProtocolVersion = 1;
 // 18: Delivered.proof and SosAckReceived.proof (how a receipt was proven).
 // 19: Settings.ble_pin may be empty: a random passkey for each pairing.
 // 20: TraceResult.forward_snr_qdb / back_snr_qdb (SNR per hop).
-constexpr uint32_t kProtocolMinor = 20;
+// 21: UpdateBegin / UpdateData / UpdateEnd / UpdateAbort / UpdateStatus and
+//     NodeInfo.update_max_bytes (a firmware update over the link).
+constexpr uint32_t kProtocolMinor = 21;
 constexpr int32_t kTraceSnrUnknown = -128;   // a hop whose radio reported no SNR
 constexpr size_t kFrameHeader = 4;
 // Whole frame, header included. 180 fits one BLE write at ATT MTU 185 (the
@@ -163,6 +165,10 @@ enum class ToKind : uint8_t {
   Restart = 36,           // 1.13 (no fields)
   CancelSend = 37,        // 1.15
   PowerOff = 38,          // 1.16 (no fields)
+  UpdateBegin = 39,       // 1.21
+  UpdateData = 40,
+  UpdateEnd = 41,         // (no fields)
+  UpdateAbort = 42,       // (no fields)
 };
 
 struct ToRadio {
@@ -197,6 +203,10 @@ struct ToRadio {
   SettingsMsg settings;
   // CancelSend: msgId (from SendQueued)
   uint32_t msgId = 0;
+  // UpdateBegin: updSize, sha512, version, signature.  UpdateData: offset, data
+  uint32_t updSize = 0, offset = 0;
+  Bytes sha512, signature, data;
+  std::string version;
 };
 
 // ------------------------------------------------------------- node -> app --
@@ -228,6 +238,7 @@ enum class FromKind : uint8_t {
   Settings = 32,         // 1.11
   NodeTelemetry = 34,    // 1.12
   SendCancelled = 35,    // 1.15
+  UpdateStatus = 36,     // 1.21
 };
 
 struct StatusInfo {
@@ -259,6 +270,10 @@ struct FromRadio {
   uint32_t maxTextBytes = 0;
   uint32_t protocolMinor = 0;           // NodeInfo (1.1)
   uint32_t maxChannelTextBytes = 0;     // NodeInfo (1.1)
+  uint32_t updateMaxBytes = 0;          // NodeInfo (1.21): 0 = no updates over this link
+  // UpdateStatus (1.21): updState (gw::client::UpdateState), nextOffset,
+  // updSize, maxData, window, detail
+  uint32_t updState = 0, nextOffset = 0, updSize = 0, maxData = 0, window = 0;
   Bytes nonce, serverShare;             // PinChallenge (1.3)
   // ChannelMessage: channel, src, msgId, text, pos.  Channel: channel, psk.
   // ChannelsEnd: count

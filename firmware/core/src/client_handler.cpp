@@ -19,6 +19,15 @@ gw::Position fromPos(const Pos& p) { return {latDeg(p), lonDeg(p), p.valid}; }
 
 bool usableDest(uint32_t id) { return id != 0 && id != gw::kBroadcast; }
 constexpr uint64_t kRequestKeyGapMs = 30 * 1000;   // RequestKey: IDENT costs airtime
+// A node that knows its battery is under this does not start a firmware update.
+constexpr uint8_t kUpdateMinBatteryPct = 20;
+
+// "ghostwave-heltec_v3 0.1.0-dev.22" -> "ghostwave-heltec_v3 ": what an image
+// for this board must contain. Empty when the name has no board in it.
+std::string boardMarker(const std::string& firmware) {
+  const size_t sp = firmware.find(' ');
+  return sp == std::string::npos || sp == 0 ? std::string() : firmware.substr(0, sp + 1);
+}
 
 std::string hex8(uint32_t v) {
   char b[9];
@@ -36,7 +45,11 @@ Handler::Handler(gw::Router& router, const NodeIdentity& self, const gw::Positio
       hooks_(std::move(hooks)),
       startMs_(startMs),
       t_(transport),
-      queueMax_(queueMax ? queueMax : 1) {}
+      queueMax_(queueMax ? queueMax : 1) {
+  if (hooks_.update) {
+    update_.reset(new UpdateReceiver(*hooks_.update, boardMarker(self_.firmware), hooks_.updateKey));
+  }
+}
 
 void Handler::receive(Conn& c, FrameReader& in, uint64_t now) {
   uint8_t ver;
@@ -130,6 +143,7 @@ void Handler::handle(Conn& c, const ToRadio& m, uint64_t now) {
     error(c, req, ErrorCode::NeedHello, "send Hello first");
     return;
   }
+  if (handleUpdate(c, m, now)) return;
   if (handleV11(c, m, now)) return;
   switch (m.kind) {
     case ToKind::Hello: {
@@ -152,9 +166,13 @@ void Handler::handle(Conn& c, const ToRadio& m, uint64_t now) {
       info.maxTextBytes = kMaxTextBytes;
       info.protocolMinor = kProtocolMinor;
       info.maxChannelTextBytes = hooks_.channels ? static_cast<uint32_t>(gw::Router::kChannelPayloadMax) : 0;
+      info.updateMaxBytes = update_ ? update_->maxBytes() : 0;
       send(c, info);
       bool first = !c.hello;
       c.hello = true;
+      // A new session on the link that was sending an update: the app went
+      // away and came back, so what it sent before is dropped.
+      if (first && update_ && update_->owner() == &c) update_->abort();
       std::string who;
       for (unsigned char ch : m.clientName.substr(0, 32)) who += (ch >= 0x20 && ch < 0x7F) ? static_cast<char>(ch) : '?';
       t_.log("client " + c.peer + " hello \"" + who + "\"" +
@@ -549,6 +567,96 @@ bool Handler::checkPin(Conn& c, const ToRadio& m, uint64_t now) {
   t_.log("client " + c.peer + " sent a wrong PIN");
   error(c, req, ErrorCode::BadPin, "wrong PIN");
   return false;
+}
+
+// --------------------------------------- protocol 1.21 (firmware update) --
+
+void Handler::updateStatus(Conn& c, uint32_t reqId) {
+  const UpdateReport r = update_->report();
+  FromRadio m;
+  m.reqId = reqId;
+  m.kind = FromKind::UpdateStatus;
+  m.updState = static_cast<uint32_t>(r.state);
+  m.nextOffset = r.nextOffset;
+  m.updSize = r.size;
+  m.maxData = UpdateReceiver::kMaxData;
+  m.window = UpdateReceiver::kWindow;
+  m.detail = r.detail;
+  send(c, m);
+}
+
+bool Handler::handleUpdate(Conn& c, const ToRadio& m, uint64_t now) {
+  const uint32_t req = m.reqId;
+  switch (m.kind) {
+    case ToKind::UpdateBegin:
+    case ToKind::UpdateData:
+    case ToKind::UpdateEnd:
+    case ToKind::UpdateAbort: break;
+    default: return false;
+  }
+  if (!update_) {
+    error(c, req, ErrorCode::UnknownRequest, "this node can't be updated over this link");
+    return true;
+  }
+  switch (m.kind) {
+    case ToKind::UpdateBegin: {
+      if (r_.sosActive()) {
+        error(c, req, ErrorCode::SendFailed, "not updating during an SOS: stop it first");
+        return true;
+      }
+      const uint8_t batt = hooks_.batteryPct ? hooks_.batteryPct() : 0xFF;
+      if (batt != 0xFF && batt < kUpdateMinBatteryPct) {
+        error(c, req, ErrorCode::SendFailed, "the battery is too low to update: charge it first");
+        return true;
+      }
+      std::string err;
+      if (!update_->begin(&c, m.updSize, m.sha512.data(), m.sha512.size(), m.signature.data(),
+                          m.signature.size(), now, err)) {
+        error(c, req, ErrorCode::BadArgument, err);
+        return true;
+      }
+      std::string ver;
+      for (unsigned char ch : m.version.substr(0, 40)) ver += (ch >= 0x20 && ch < 0x7F) ? static_cast<char>(ch) : '?';
+      t_.log("client " + c.peer + " started a firmware update: " + std::to_string(m.updSize) + " bytes" +
+             (ver.empty() ? "" : ", \"" + ver + "\""));
+      updateStatus(c, req);
+      return true;
+    }
+    case ToKind::UpdateData: {
+      const bool wasReceiving = update_->report().state == UpdateState::Receiving;
+      const bool ok = update_->data(&c, m.offset, m.data.data(), m.data.size(), now);
+      if (!ok && wasReceiving && update_->report().state == UpdateState::Failed) {
+        t_.log("firmware update failed: " + update_->report().detail);
+      }
+      // Bytes that were written are only answered when the app asked; a part
+      // that was not written always is, so the app learns where to resume.
+      if (!ok || req != 0) updateStatus(c, req);
+      return true;
+    }
+    case ToKind::UpdateEnd: {
+      if (update_->report().state == UpdateState::Receiving && update_->owner() == &c && r_.sosActive()) {
+        update_->abort();
+        error(c, req, ErrorCode::SendFailed, "not updating during an SOS: stop it first");
+        return true;
+      }
+      if (update_->end(&c, now)) {
+        t_.log("firmware update checked and selected" +
+               std::string(hooks_.restart && hooks_.restart() ? ": restarting" : ": restart the node to run it"));
+      } else if (update_->report().state == UpdateState::Failed) {
+        t_.log("firmware update failed: " + update_->report().detail);
+      }
+      updateStatus(c, req);
+      return true;
+    }
+    case ToKind::UpdateAbort:
+      if (update_->owner() == &c || !update_->active(now)) {
+        if (update_->report().state == UpdateState::Receiving) t_.log("firmware update cancelled");
+        update_->abort();
+      }
+      updateStatus(c, req);
+      return true;
+    default: return false;
+  }
 }
 
 // ------------------------------------------------- protocol 1.1 (channels) --

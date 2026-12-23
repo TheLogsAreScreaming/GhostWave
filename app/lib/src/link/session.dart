@@ -244,6 +244,17 @@ class LinkSession {
     return r;
   }
 
+  /// Sends [msg] with no `req_id`, for the few requests the node does not
+  /// answer (the parts of a firmware update between two acknowledged ones).
+  /// Throws [LinkClosedException] if the session has ended.
+  void post(pb.ToRadio msg) {
+    if (isClosed) throw const LinkClosedException();
+    final req = msg.deepCopy()..clearReqId();
+    final tx = _tx;
+    final bytes = req.writeToBuffer();
+    _conn.write(tx == null ? encodeFrame(bytes) : encodeFrame(tx.seal(bytes), version: kSecureVersion));
+  }
+
   /// `ListContacts`: every `Contact`, collected until `ContactsEnd`.
   Future<List<pb.Contact>> listContacts() async {
     final replies = await _send(pb.ToRadio(listContacts: pb.ListContacts()), multi: true, extendOnData: true);

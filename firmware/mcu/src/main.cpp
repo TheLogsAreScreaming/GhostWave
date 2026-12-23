@@ -26,6 +26,7 @@
 #include "settings.h"
 #include "button_gesture.h"
 #include "board_io.h"
+#include "fw_update.h"
 #include "oled.h"
 #include "power.h"
 #include "rangetest.h"
@@ -1130,6 +1131,8 @@ void startBle() {
     Serial.println("app asked the node to power off: in 1.5 s");
     return true;
   };
+  // Firmware updates over the link (1.21): ESP32 boards only (fw_update.h).
+  hooks.update = gw::mcu::updateSink();
   hooks.edKeys = &g_edKeys;
   loadEdPins();
   g_channels.reset(new SavedChannelBook(*g_router));
@@ -1449,6 +1452,7 @@ void gwLoop() {
   static uint64_t lastTick = 0;
   static uint8_t buf[256];
   uint64_t now = nowMs();
+  gw::mcu::confirmFirmware(now, g_radioOk);
   if (g_powerOffAtMs != 0 && now >= g_powerOffAtMs) powerDown();
   if (g_restartAtMs != 0 && now >= g_restartAtMs) {
     Serial.println("rebooting");

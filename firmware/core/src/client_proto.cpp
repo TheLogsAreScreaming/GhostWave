@@ -359,11 +359,13 @@ bool StatusInfo::operator==(const StatusInfo& o) const {
 static bool knownTo(uint32_t f) {
   return (f >= 10 && f <= static_cast<uint32_t>(ToKind::SetSettings)) ||
          f == static_cast<uint32_t>(ToKind::GetTelemetry) || f == static_cast<uint32_t>(ToKind::Restart) ||
-         f == static_cast<uint32_t>(ToKind::CancelSend) || f == static_cast<uint32_t>(ToKind::PowerOff);
+         f == static_cast<uint32_t>(ToKind::CancelSend) || f == static_cast<uint32_t>(ToKind::PowerOff) ||
+         (f >= static_cast<uint32_t>(ToKind::UpdateBegin) && f <= static_cast<uint32_t>(ToKind::UpdateAbort));
 }
 static bool knownFrom(uint32_t f) {
   return (f >= 10 && f <= static_cast<uint32_t>(FromKind::Settings)) ||
-         f == static_cast<uint32_t>(FromKind::NodeTelemetry) || f == static_cast<uint32_t>(FromKind::SendCancelled);
+         f == static_cast<uint32_t>(FromKind::NodeTelemetry) || f == static_cast<uint32_t>(FromKind::SendCancelled) ||
+         f == static_cast<uint32_t>(FromKind::UpdateStatus);
 }
 
 // ------------------------------------------------------------- ToRadio --
@@ -425,6 +427,18 @@ bool encodeTo(const ToRadio& m, Bytes& out) {
       break;
     case ToKind::SetSettings: writeSettings(s, m.settings); break;
     case ToKind::CancelSend: s.fx32(1, m.msgId); break;
+    case ToKind::UpdateBegin:
+      s.u32(1, m.updSize);
+      s.bytes(2, m.sha512);
+      s.str(3, m.version);
+      s.bytes(4, m.signature);
+      break;
+    case ToKind::UpdateData:
+      s.u32(1, m.offset);
+      s.bytes(2, m.data);
+      break;
+    case ToKind::UpdateEnd:
+    case ToKind::UpdateAbort:
     case ToKind::Restart:
     case ToKind::PowerOff:
     case ToKind::GetSettings:
@@ -514,6 +528,16 @@ bool decodeTo(const uint8_t* p, size_t n, ToRadio& m) {
         case ToKind::CancelSend:
           if (g == 1) return ok(x.fx32(m.msgId));
           return 0;
+        case ToKind::UpdateBegin:
+          if (g == 1) return ok(x.u32(m.updSize));
+          if (g == 2) return ok(x.bytes(m.sha512));
+          if (g == 3) return ok(x.str(m.version));
+          if (g == 4) return ok(x.bytes(m.signature));
+          return 0;
+        case ToKind::UpdateData:
+          if (g == 1) return ok(x.u32(m.offset));
+          if (g == 2) return ok(x.bytes(m.data));
+          return 0;
         default: return 0;
       }
     }));
@@ -542,6 +566,7 @@ bool encodeFrom(const FromRadio& m, Bytes& out) {
       s.u32(8, m.maxTextBytes);
       s.u32(9, m.protocolMinor);
       s.u32(10, m.maxChannelTextBytes);
+      s.u32(11, m.updateMaxBytes);
       break;
     case FromKind::Text:
       s.fx32(1, m.src);
@@ -609,6 +634,14 @@ bool encodeFrom(const FromRadio& m, Bytes& out) {
     case FromKind::SendCancelled:
       s.fx32(1, m.msgId);
       if (m.copiesOut) s.boolean(2, true);
+      break;
+    case FromKind::UpdateStatus:
+      s.u32(1, m.updState);
+      s.u32(2, m.nextOffset);
+      s.u32(3, m.updSize);
+      s.u32(4, m.maxData);
+      s.u32(5, m.window);
+      s.str(6, m.detail);
       break;
     case FromKind::Neighbor:
       s.fx32(1, m.nodeId);
@@ -708,6 +741,7 @@ bool decodeFrom(const uint8_t* p, size_t n, FromRadio& m) {
             case 8: return ok(x.u32(m.maxTextBytes));
             case 9: return ok(x.u32(m.protocolMinor));
             case 10: return ok(x.u32(m.maxChannelTextBytes));
+            case 11: return ok(x.u32(m.updateMaxBytes));
           }
           return 0;
         case FromKind::Text:
@@ -782,6 +816,16 @@ bool decodeFrom(const uint8_t* p, size_t n, FromRadio& m) {
         case FromKind::SendCancelled:
           if (g == 1) return ok(x.fx32(m.msgId));
           if (g == 2) return ok(x.boolean(m.copiesOut));
+          return 0;
+        case FromKind::UpdateStatus:
+          switch (g) {
+            case 1: return ok(x.u32(m.updState));
+            case 2: return ok(x.u32(m.nextOffset));
+            case 3: return ok(x.u32(m.updSize));
+            case 4: return ok(x.u32(m.maxData));
+            case 5: return ok(x.u32(m.window));
+            case 6: return ok(x.str(m.detail));
+          }
           return 0;
         case FromKind::Neighbor:
           if (g == 1) return ok(x.fx32(m.nodeId));
