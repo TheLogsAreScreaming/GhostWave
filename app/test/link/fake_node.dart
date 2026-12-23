@@ -96,6 +96,9 @@ class FakeNode implements Transport {
   /// NodeInfo.firmware.
   String firmware = 'fake';
 
+  /// NodeInfo.update_max_bytes (1.21): 0 = no updates over the link.
+  int updateMaxBytes = 0;
+
   /// NodeInfo.name.
   String name = 'N1';
   final List<FakeConnection> connections = <FakeConnection>[];
@@ -118,6 +121,7 @@ class FakeNode implements Transport {
     maxTextBytes: 73,
     protocolMinor: protocolMinor,
     maxChannelTextBytes: protocolMinor >= 1 ? 86 : 0,
+    updateMaxBytes: updateMaxBytes,
   );
 
   @override

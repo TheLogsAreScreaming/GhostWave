@@ -1,7 +1,15 @@
 # Firmware updates over Bluetooth: findings
 
-**Status: not built, on purpose.** This is what the RAK4631 and T1000-E bootloaders allow and why
-GhostWave does not offer Bluetooth updates yet. Update these boards by USB (UF2).
+**Status: built for ESP32 boards, not built for nRF52 boards, on purpose.**
+
+ESP32 boards (Heltec, LilyGo, Station G2 and the others built on that chip) take updates from the
+app over Bluetooth or USB since client protocol 1.21: see
+[`CLIENT_PROTOCOL.md` §11](../CLIENT_PROTOCOL.md#11-firmware-updates-over-the-link-121). They have a
+second firmware slot, the transfer goes through GhostWave's own paired link, and the old firmware
+stays until the new one has been checked and has started. **Not yet tried on a real board.**
+
+The rest of this page is what the RAK4631 and T1000-E bootloaders allow and why GhostWave does not
+offer Bluetooth updates for them. Update these boards by USB (UF2).
 
 ## What this is based on
 

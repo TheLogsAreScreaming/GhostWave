@@ -64,6 +64,11 @@ message ToRadio {
     CancelSend cancel_send = 37;
     // protocol 1.16
     PowerOff power_off = 38;
+    // protocol 1.21
+    UpdateBegin update_begin = 39;
+    UpdateData update_data = 40;
+    UpdateEnd update_end = 41;
+    UpdateAbort update_abort = 42;
   }
 }
 
@@ -257,6 +262,38 @@ message CancelSend {
 // themselves off (ghostwaved) answer UNKNOWN_REQUEST.
 message PowerOff {}
 
+// 1.21: a firmware update over the client link (docs/CLIENT_PROTOCOL.md §11).
+// Only nodes whose NodeInfo.update_max_bytes is above 0 take one: boards with
+// two firmware slots, where the boot loader goes back to the old firmware if
+// the new one does not start. UpdateBegin opens a session and is answered with
+// UpdateStatus; one session at a time. Refused with SEND_FAILED while an SOS
+// runs or the battery is low.
+message UpdateBegin {
+  uint32 size = 1;               // the whole image, in bytes
+  bytes sha512 = 2;              // 64 bytes: SHA-512 of the image
+  string version = 3;            // what the app believes it is sending, for the node's log
+  bytes signature = 4;           // 64 bytes, Ed25519; needed only by nodes built with a release key
+}
+
+// The next bytes of the image. `offset` must equal UpdateStatus.next_offset;
+// anything else is not written and is answered with UpdateStatus so the app
+// can resume there. A frame with a req_id is answered with UpdateStatus once
+// it is in flash; frames without one are not answered. At most
+// UpdateStatus.window frames may be sent between two answers.
+message UpdateData {
+  uint32 offset = 1;
+  bytes data = 2;                // 1..UpdateStatus.max_data bytes
+}
+
+// Every byte is sent: the node checks the size, the hash, that the image was
+// built for this board and (where it holds a release key) the signature. If
+// all pass it selects the new firmware, answers UpdateStatus{DONE} and
+// restarts about 1.5 s later.
+message UpdateEnd {}
+
+// Drops the session and what was written. The running firmware is untouched.
+message UpdateAbort {}
+
 // --------------------------------------------------------------- node -> app
 
 message FromRadio {
@@ -296,6 +333,8 @@ message FromRadio {
     NodeTelemetry node_telemetry = 34;
     // protocol 1.15
     SendCancelled send_cancelled = 35;
+    // protocol 1.21
+    UpdateStatus update_status = 36;
   }
 }
 
@@ -310,6 +349,7 @@ message NodeInfo {
   uint32 max_text_bytes = 8;     // SendText.text limit with a DM key
   uint32 protocol_minor = 9;     // 0 = original 1.0 node; 1 = channels, SetName; 3 = encrypted PIN link; 4 = RequestKey; 11 = Settings; 18 = receipt proof
   uint32 max_channel_text_bytes = 10;   // SendChannelText.text limit (1.1)
+  uint32 update_max_bytes = 11;  // 1.21: the largest firmware image UpdateBegin takes; 0 = no updates over this link
 }
 
 message TextMessage {
@@ -331,6 +371,23 @@ message Delivered {
   // which every channel member holds; 2 = MAC under the DM key. A message can
   // get a second Delivered with a higher proof.
   uint32 proof = 5;
+}
+
+// 1.21: where a firmware update stands. The answer to UpdateBegin, UpdateEnd,
+// UpdateAbort and to every UpdateData that carries a req_id or is refused.
+message UpdateStatus {
+  enum State {
+    IDLE = 0;                    // no session (after UpdateAbort, or a session that timed out)
+    RECEIVING = 1;
+    DONE = 2;                    // checked and selected; the node restarts
+    FAILED = 3;                  // `detail` says why; the session is gone, the old firmware still runs
+  }
+  State state = 1;
+  uint32 next_offset = 2;        // the next byte the node expects
+  uint32 size = 3;               // from UpdateBegin
+  uint32 max_data = 4;           // the most bytes one UpdateData may carry
+  uint32 window = 5;             // the most UpdateData frames between two answers
+  string detail = 6;             // FAILED: why, in plain words
 }
 
 // 1.15: reply to CancelSend.

@@ -268,6 +268,42 @@ const ToRadio$json = {
       '9': 0,
       '10': 'powerOff'
     },
+    {
+      '1': 'update_begin',
+      '3': 39,
+      '4': 1,
+      '5': 11,
+      '6': '.ghostwave.client.v1.UpdateBegin',
+      '9': 0,
+      '10': 'updateBegin'
+    },
+    {
+      '1': 'update_data',
+      '3': 40,
+      '4': 1,
+      '5': 11,
+      '6': '.ghostwave.client.v1.UpdateData',
+      '9': 0,
+      '10': 'updateData'
+    },
+    {
+      '1': 'update_end',
+      '3': 41,
+      '4': 1,
+      '5': 11,
+      '6': '.ghostwave.client.v1.UpdateEnd',
+      '9': 0,
+      '10': 'updateEnd'
+    },
+    {
+      '1': 'update_abort',
+      '3': 42,
+      '4': 1,
+      '5': 11,
+      '6': '.ghostwave.client.v1.UpdateAbort',
+      '9': 0,
+      '10': 'updateAbort'
+    },
   ],
   '8': [
     {'1': 'request'},
@@ -308,7 +344,12 @@ final $typed_data.Uint8List toRadioDescriptor = $convert.base64Decode(
     'gLMhwuZ2hvc3R3YXZlLmNsaWVudC52MS5SZXN0YXJ0SABSB3Jlc3RhcnQSQgoLY2FuY2VsX3Nl'
     'bmQYJSABKAsyHy5naG9zdHdhdmUuY2xpZW50LnYxLkNhbmNlbFNlbmRIAFIKY2FuY2VsU2VuZB'
     'I8Cglwb3dlcl9vZmYYJiABKAsyHS5naG9zdHdhdmUuY2xpZW50LnYxLlBvd2VyT2ZmSABSCHBv'
-    'd2VyT2ZmQgkKB3JlcXVlc3Q=');
+    'd2VyT2ZmEkUKDHVwZGF0ZV9iZWdpbhgnIAEoCzIgLmdob3N0d2F2ZS5jbGllbnQudjEuVXBkYX'
+    'RlQmVnaW5IAFILdXBkYXRlQmVnaW4SQgoLdXBkYXRlX2RhdGEYKCABKAsyHy5naG9zdHdhdmUu'
+    'Y2xpZW50LnYxLlVwZGF0ZURhdGFIAFIKdXBkYXRlRGF0YRI/Cgp1cGRhdGVfZW5kGCkgASgLMh'
+    '4uZ2hvc3R3YXZlLmNsaWVudC52MS5VcGRhdGVFbmRIAFIJdXBkYXRlRW5kEkUKDHVwZGF0ZV9h'
+    'Ym9ydBgqIAEoCzIgLmdob3N0d2F2ZS5jbGllbnQudjEuVXBkYXRlQWJvcnRIAFILdXBkYXRlQW'
+    'JvcnRCCQoHcmVxdWVzdA==');
 
 @$core.Deprecated('Use helloDescriptor instead')
 const Hello$json = {
@@ -815,6 +856,55 @@ const PowerOff$json = {
 final $typed_data.Uint8List powerOffDescriptor =
     $convert.base64Decode('CghQb3dlck9mZg==');
 
+@$core.Deprecated('Use updateBeginDescriptor instead')
+const UpdateBegin$json = {
+  '1': 'UpdateBegin',
+  '2': [
+    {'1': 'size', '3': 1, '4': 1, '5': 13, '10': 'size'},
+    {'1': 'sha512', '3': 2, '4': 1, '5': 12, '10': 'sha512'},
+    {'1': 'version', '3': 3, '4': 1, '5': 9, '10': 'version'},
+    {'1': 'signature', '3': 4, '4': 1, '5': 12, '10': 'signature'},
+  ],
+};
+
+/// Descriptor for `UpdateBegin`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List updateBeginDescriptor = $convert.base64Decode(
+    'CgtVcGRhdGVCZWdpbhISCgRzaXplGAEgASgNUgRzaXplEhYKBnNoYTUxMhgCIAEoDFIGc2hhNT'
+    'EyEhgKB3ZlcnNpb24YAyABKAlSB3ZlcnNpb24SHAoJc2lnbmF0dXJlGAQgASgMUglzaWduYXR1'
+    'cmU=');
+
+@$core.Deprecated('Use updateDataDescriptor instead')
+const UpdateData$json = {
+  '1': 'UpdateData',
+  '2': [
+    {'1': 'offset', '3': 1, '4': 1, '5': 13, '10': 'offset'},
+    {'1': 'data', '3': 2, '4': 1, '5': 12, '10': 'data'},
+  ],
+};
+
+/// Descriptor for `UpdateData`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List updateDataDescriptor = $convert.base64Decode(
+    'CgpVcGRhdGVEYXRhEhYKBm9mZnNldBgBIAEoDVIGb2Zmc2V0EhIKBGRhdGEYAiABKAxSBGRhdG'
+    'E=');
+
+@$core.Deprecated('Use updateEndDescriptor instead')
+const UpdateEnd$json = {
+  '1': 'UpdateEnd',
+};
+
+/// Descriptor for `UpdateEnd`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List updateEndDescriptor =
+    $convert.base64Decode('CglVcGRhdGVFbmQ=');
+
+@$core.Deprecated('Use updateAbortDescriptor instead')
+const UpdateAbort$json = {
+  '1': 'UpdateAbort',
+};
+
+/// Descriptor for `UpdateAbort`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List updateAbortDescriptor =
+    $convert.base64Decode('CgtVcGRhdGVBYm9ydA==');
+
 @$core.Deprecated('Use fromRadioDescriptor instead')
 const FromRadio$json = {
   '1': 'FromRadio',
@@ -1046,6 +1136,15 @@ const FromRadio$json = {
       '9': 0,
       '10': 'sendCancelled'
     },
+    {
+      '1': 'update_status',
+      '3': 36,
+      '4': 1,
+      '5': 11,
+      '6': '.ghostwave.client.v1.UpdateStatus',
+      '9': 0,
+      '10': 'updateStatus'
+    },
   ],
   '8': [
     {'1': 'event'},
@@ -1084,7 +1183,8 @@ final $typed_data.Uint8List fromRadioDescriptor = $convert.base64Decode(
     'ZlLmNsaWVudC52MS5TZXR0aW5nc0gAUghzZXR0aW5ncxJLCg5ub2RlX3RlbGVtZXRyeRgiIAEo'
     'CzIiLmdob3N0d2F2ZS5jbGllbnQudjEuTm9kZVRlbGVtZXRyeUgAUg1ub2RlVGVsZW1ldHJ5Ek'
     'sKDnNlbmRfY2FuY2VsbGVkGCMgASgLMiIuZ2hvc3R3YXZlLmNsaWVudC52MS5TZW5kQ2FuY2Vs'
-    'bGVkSABSDXNlbmRDYW5jZWxsZWRCBwoFZXZlbnQ=');
+    'bGVkSABSDXNlbmRDYW5jZWxsZWQSSAoNdXBkYXRlX3N0YXR1cxgkIAEoCzIhLmdob3N0d2F2ZS'
+    '5jbGllbnQudjEuVXBkYXRlU3RhdHVzSABSDHVwZGF0ZVN0YXR1c0IHCgVldmVudA==');
 
 @$core.Deprecated('Use nodeInfoDescriptor instead')
 const NodeInfo$json = {
@@ -1106,6 +1206,7 @@ const NodeInfo$json = {
       '5': 13,
       '10': 'maxChannelTextBytes'
     },
+    {'1': 'update_max_bytes', '3': 11, '4': 1, '5': 13, '10': 'updateMaxBytes'},
   ],
 };
 
@@ -1117,7 +1218,7 @@ final $typed_data.Uint8List nodeInfoDescriptor = $convert.base64Decode(
     'xlZ2FjeRgGIAEoCFIGbGVnYWN5EhoKCGZpcm13YXJlGAcgASgJUghmaXJtd2FyZRIkCg5tYXhf'
     'dGV4dF9ieXRlcxgIIAEoDVIMbWF4VGV4dEJ5dGVzEiUKDnByb3RvY29sX21pbm9yGAkgASgNUg'
     '1wcm90b2NvbE1pbm9yEjMKFm1heF9jaGFubmVsX3RleHRfYnl0ZXMYCiABKA1SE21heENoYW5u'
-    'ZWxUZXh0Qnl0ZXM=');
+    'ZWxUZXh0Qnl0ZXMSKAoQdXBkYXRlX21heF9ieXRlcxgLIAEoDVIOdXBkYXRlTWF4Qnl0ZXM=');
 
 @$core.Deprecated('Use textMessageDescriptor instead')
 const TextMessage$json = {
@@ -1194,6 +1295,46 @@ final $typed_data.Uint8List deliveredDescriptor = $convert.base64Decode(
     'CglEZWxpdmVyZWQSEgoEZGVzdBgBIAEoB1IEZGVzdBIVCgZtc2dfaWQYAiABKAdSBW1zZ0lkEi'
     'IKDWNsaWVudF9tc2dfaWQYAyABKA1SC2NsaWVudE1zZ0lkEh4KCHJzc2lfZGJtGAQgASgRSABS'
     'B3Jzc2lEYm2IAQESFAoFcHJvb2YYBSABKA1SBXByb29mQgsKCV9yc3NpX2RibQ==');
+
+@$core.Deprecated('Use updateStatusDescriptor instead')
+const UpdateStatus$json = {
+  '1': 'UpdateStatus',
+  '2': [
+    {
+      '1': 'state',
+      '3': 1,
+      '4': 1,
+      '5': 14,
+      '6': '.ghostwave.client.v1.UpdateStatus.State',
+      '10': 'state'
+    },
+    {'1': 'next_offset', '3': 2, '4': 1, '5': 13, '10': 'nextOffset'},
+    {'1': 'size', '3': 3, '4': 1, '5': 13, '10': 'size'},
+    {'1': 'max_data', '3': 4, '4': 1, '5': 13, '10': 'maxData'},
+    {'1': 'window', '3': 5, '4': 1, '5': 13, '10': 'window'},
+    {'1': 'detail', '3': 6, '4': 1, '5': 9, '10': 'detail'},
+  ],
+  '4': [UpdateStatus_State$json],
+};
+
+@$core.Deprecated('Use updateStatusDescriptor instead')
+const UpdateStatus_State$json = {
+  '1': 'State',
+  '2': [
+    {'1': 'IDLE', '2': 0},
+    {'1': 'RECEIVING', '2': 1},
+    {'1': 'DONE', '2': 2},
+    {'1': 'FAILED', '2': 3},
+  ],
+};
+
+/// Descriptor for `UpdateStatus`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List updateStatusDescriptor = $convert.base64Decode(
+    'CgxVcGRhdGVTdGF0dXMSPQoFc3RhdGUYASABKA4yJy5naG9zdHdhdmUuY2xpZW50LnYxLlVwZG'
+    'F0ZVN0YXR1cy5TdGF0ZVIFc3RhdGUSHwoLbmV4dF9vZmZzZXQYAiABKA1SCm5leHRPZmZzZXQS'
+    'EgoEc2l6ZRgDIAEoDVIEc2l6ZRIZCghtYXhfZGF0YRgEIAEoDVIHbWF4RGF0YRIWCgZ3aW5kb3'
+    'cYBSABKA1SBndpbmRvdxIWCgZkZXRhaWwYBiABKAlSBmRldGFpbCI2CgVTdGF0ZRIICgRJRExF'
+    'EAASDQoJUkVDRUlWSU5HEAESCAoERE9ORRACEgoKBkZBSUxFRBAD');
 
 @$core.Deprecated('Use sendCancelledDescriptor instead')
 const SendCancelled$json = {

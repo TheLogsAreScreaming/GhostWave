@@ -13,11 +13,13 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "ghostwave/channel_book.h"
 #include "ghostwave/client_proto.h"
+#include "ghostwave/firmware_update.h"
 #include "ghostwave/router.h"
 
 namespace gw {
@@ -97,6 +99,13 @@ class Handler {
     // PowerOff (1.16): schedules a power-off soon after the Ok reply has gone
     // out. Refused during an SOS before it gets here. Unset: UNKNOWN_REQUEST.
     std::function<bool()> powerOff;
+    // Firmware updates over the link (1.21): where an image is written. Null:
+    // the update requests get UNKNOWN_REQUEST and NodeInfo.update_max_bytes
+    // is 0. It must outlive the handler.
+    UpdateSink* update = nullptr;
+    // An Ed25519 release key (32 bytes) makes a signature compulsory. Null:
+    // any image that passes the other checks is taken.
+    const uint8_t* updateKey = nullptr;
   };
 
   static constexpr size_t kDefaultQueueMax = 64;
@@ -151,6 +160,9 @@ class Handler {
   void event(const FromRadio& m, bool hold);
   // Protocol 1.1 requests (channels, SetName); false if `m` is not one.
   bool handleV11(Conn& c, const ToRadio& m, uint64_t now);
+  // Protocol 1.21 requests (firmware update); false if `m` is not one.
+  bool handleUpdate(Conn& c, const ToRadio& m, uint64_t now);
+  void updateStatus(Conn& c, uint32_t reqId);
   // Hello on a PIN-protected link: true once the proof is good. Otherwise it
   // has answered with a challenge or an error.
   bool checkPin(Conn& c, const ToRadio& m, uint64_t now);
@@ -169,6 +181,7 @@ class Handler {
   std::deque<FromRadio> queue_;
   std::map<uint32_t, uint32_t> clientIds_;   // mesh msg id -> client_msg_id
   std::deque<uint32_t> clientIdOrder_;
+  std::unique_ptr<UpdateReceiver> update_;
 };
 
 }  // namespace client
