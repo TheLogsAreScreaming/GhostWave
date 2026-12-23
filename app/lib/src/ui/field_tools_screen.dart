@@ -9,8 +9,10 @@ import '../app/backup.dart';
 import '../app/field_reports_controller.dart';
 import '../app/mesh_controller.dart';
 import '../app/providers.dart';
+import '../data/carry_test.dart';
 import '../data/field_reports.dart';
 import '../gen/ghostwave.pb.dart' as pb;
+import 'carry_test_screen.dart';
 import 'format.dart';
 import 'coverage_screen.dart';
 import 'sarneg_screen.dart';
@@ -49,7 +51,7 @@ class FieldToolsScreen extends ConsumerWidget {
     try {
       final bytes = await ref.read(backupFilesProvider).pick();
       if (bytes == null) return;
-      final report = FieldReport.parseExport(utf8.decode(bytes));
+      final report = closeImportedCarryTest(FieldReport.parseExport(utf8.decode(bytes)), DateTime.now());
       final added = ref.read(fieldReportsProvider.notifier).import(report);
       messenger.showSnackBar(
         SnackBar(
@@ -104,6 +106,19 @@ class FieldToolsScreen extends ConsumerWidget {
             ),
             Card(
               child: ListTile(
+                leading: const Icon(Icons.move_down_outlined),
+                title: const Text('Carry test'),
+                subtitle: const Text(
+                  'Send a message to a radio that is out of reach and see it arrive when the radio comes back. '
+                  'This one transmits.',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () =>
+                    Navigator.push<void>(context, MaterialPageRoute(builder: (_) => const CarryTestStartScreen())),
+              ),
+            ),
+            Card(
+              child: ListTile(
                 leading: const Icon(Icons.pin_outlined),
                 title: const Text('SARNEG code word'),
                 subtitle: const Text('Send grids and frequencies as code letters. Set and share the team’s word.'),
@@ -127,19 +142,32 @@ class FieldToolsScreen extends ConsumerWidget {
               )
             else
               for (final r in s.reports)
-                Card(
-                  child: ListTile(
-                    title: Text(r.name),
-                    subtitle: Text(
-                      '${r.samples.length} ${r.samples.length == 1 ? 'sample' : 'samples'} · ${_when(r.updatedAt)}',
+                if (carryTestOf(r) case final carry?)
+                  Card(
+                    child: ListTile(
+                      title: Text(r.name),
+                      subtitle: Text('${carryHeadline(carry)} · ${_when(carry.updatedAt)}'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => Navigator.push<void>(
+                        context,
+                        MaterialPageRoute(builder: (_) => CarryTestScreen(reportId: r.id)),
+                      ),
                     ),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => Navigator.push<void>(
-                      context,
-                      MaterialPageRoute(builder: (_) => FieldReportScreen(reportId: r.id)),
+                  )
+                else
+                  Card(
+                    child: ListTile(
+                      title: Text(r.name),
+                      subtitle: Text(
+                        '${r.samples.length} ${r.samples.length == 1 ? 'sample' : 'samples'} · ${_when(r.updatedAt)}',
+                      ),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => Navigator.push<void>(
+                        context,
+                        MaterialPageRoute(builder: (_) => FieldReportScreen(reportId: r.id)),
+                      ),
                     ),
                   ),
-                ),
           ],
         ),
       ),
