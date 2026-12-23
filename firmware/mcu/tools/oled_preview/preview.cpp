@@ -46,7 +46,7 @@ int main(int argc, char** argv) {
   s.uptimeS = 3725;
   View v;
   v.pages = 4;
-  v.version = "0.1.0-dev.21";
+  v.version = "0.1.0-dev.22";
   v.passkey = "482915";   // any example; never a public key
   v.msgFrom = 0xcafe0003;
   v.msg = "At the north trailhead, heading up the ridge. Back by 6.";
