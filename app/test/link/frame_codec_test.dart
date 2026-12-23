@@ -53,6 +53,45 @@ void main() {
       expect(back.delivered.clientMsgId, 42);
     });
 
+    test('firmware update frames (protocol 1.21)', () {
+      final begin = pb.ToRadio(
+        reqId: 5,
+        updateBegin: pb.UpdateBegin(size: 70000, sha512: List.filled(64, 0xAB), version: '0.1.0-dev.22'),
+      );
+      expect(
+        encodeFrame(begin.writeToBuffer()),
+        hex('94c35a0001 0805 ba0254 08f0a204 1240 ${'ab' * 64} 1a0c 302e312e302d6465762e3232'),
+      );
+      final data = pb.ToRadio(updateData: pb.UpdateData(offset: 144, data: [1, 2, 3]));
+      expect(encodeFrame(data.writeToBuffer()), hex('94c30c0001 c20208 089001 1203010203'));
+      final status = hex('94c3140001 0806 a2020e 0801 108009 18f0a204 209001 2808');
+      final back = pb.FromRadio.fromBuffer(onlyFrame(status).body);
+      expect(back.reqId, 6);
+      expect(back.updateStatus.state, pb.UpdateStatus_State.RECEIVING);
+      expect(back.updateStatus.nextOffset, 1152);
+      expect(back.updateStatus.size, 70000);
+      expect(back.updateStatus.maxData, 144);
+      expect(back.updateStatus.window, 8);
+    });
+
+    test('the largest update frames fit one frame, sealed or not', () {
+      final data = pb.ToRadio(
+        reqId: 0xFFFFFFFF,
+        updateData: pb.UpdateData(offset: 0xFFFFFFFF, data: List.filled(144, 0xFF)),
+      );
+      expect(1 + data.writeToBuffer().length, lessThanOrEqualTo(kMaxBody));
+      final begin = pb.ToRadio(
+        reqId: 0xFFFFFFFF,
+        updateBegin: pb.UpdateBegin(
+          size: 0xFFFFFFFF,
+          sha512: List.filled(64, 0xAB),
+          signature: List.filled(64, 1),
+          version: '0123456789abcdef',
+        ),
+      );
+      expect(1 + begin.writeToBuffer().length, lessThanOrEqualTo(kMaxBody));
+    });
+
     test('ToRadio{req_id 3, SendChannelText{"ops", "hi", 7}} (protocol 1.1)', () {
       final m = pb.ToRadio(
         reqId: 3,

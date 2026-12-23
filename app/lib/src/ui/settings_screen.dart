@@ -33,6 +33,7 @@ import 'my_radios_screen.dart';
 import 'node_settings_screen.dart';
 import 'offline_maps_screen.dart';
 import 'privacy_screen.dart';
+import 'firmware_update_screen.dart';
 import 'restart.dart';
 import 'transmit.dart';
 import 'sarneg_screen.dart';
@@ -147,6 +148,16 @@ class SettingsScreen extends ConsumerWidget {
                   title: const Text('Power off the node'),
                   subtitle: const Text('Turn it back on with its reset button, or by plugging it in again'),
                   onTap: () => unawaited(confirmPowerOffNode(context, ref)),
+                ),
+              if (ref.read(meshProvider.notifier).nodeIsRadioBoard)
+                ListTile(
+                  leading: const Icon(Icons.system_update_alt),
+                  title: const Text('Update firmware'),
+                  subtitle: const Text('Check for a newer version and install it from here'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => unawaited(
+                    Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const FirmwareUpdateScreen())),
+                  ),
                 ),
               ListTile(
                 leading: const Icon(Icons.memory),

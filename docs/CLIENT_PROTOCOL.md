@@ -36,6 +36,7 @@ requests with `UNKNOWN_REQUEST`. An older app ignores the new fields and events.
 | 19 | `Settings.ble_pin` may be empty: a new random passkey for each pairing, shown on the node (the default; §7). Setting it empty goes back to random keys. Older nodes report their fixed key (`654321` by default) and refuse an empty one with `BAD_ARGUMENT`. Nodes on dev.21 or newer also refuse the public keys `654321` and `123456` with `BAD_ARGUMENT`. |
 | 20 | `TraceResult.forward_snr_qdb` (7) and `back_snr_qdb` (8): each hop's SNR in quarter-dB, `-128` where that radio gave none. Both empty when no hop reported one (older nodes, or a trace that crossed only older firmware). The trace probe's payload moves to version 2 (docs/TRACEROUTE.md); a target on older firmware cannot read it and the trace goes unanswered. |
 | 18 | `Delivered.proof` (5) and `SosAckReceived.proof` (3): how a receipt was proven (DESIGN §9.1.2). `Delivered`: 0 = no proof (an older node's receipt), 1 = MAC under the channel key (any channel member could forge it), 2 = MAC under the DM key. A message can get a second `Delivered` with a higher proof; keep the best. `SosAckReceived`: 0 = unsigned (an older responder), 1 = signed by a key the node did not hold (shows which key acked, not that the responder is genuine), 2 = signed by the key the node already holds for that responder. Absent (0) on older nodes. |
+| 21 | Firmware updates over the link, ESP32 boards only (§11): `UpdateBegin` (39), `UpdateData` (40), `UpdateEnd` (41), `UpdateAbort` (42), `UpdateStatus` (36) and `NodeInfo.update_max_bytes` (11). `update_max_bytes` is the size of the spare firmware slot; 0 or absent means this node takes no updates over the link (nRF52 boards, `ghostwaved`), and it answers the requests with `UNKNOWN_REQUEST`. |
 | 17 | `TextMessage.relays` (6): how many relays a direct message passed through before this node heard it; 0 when it came straight from the sender. Exact: every node starts data frames at the fixed hop limit (15) and each relay counts down by one. Absent on older nodes. Not on `ChannelMessage`, whose flood radius is the sender's setting. |
 
 ## 1. Transports
@@ -514,3 +515,62 @@ The app can reach an MCU board over its USB cable: the port the text console use
 - **One handler:** BLE and USB connections are served by the same handler at once; an event goes to
   every connected app.
 
+## 11. Firmware updates over the link (1.21)
+
+ESP32 boards have two firmware slots. The node writes a new image to the slot it is not running
+from, checks it, and only then switches. Until that moment the running firmware is untouched, so a
+transfer that stops, fails a check or is cancelled changes nothing. nRF52 boards have one slot and a
+boot loader that accepts unsigned images from anyone, so they are updated over USB only
+([`hardware/BLE_FIRMWARE_UPDATE.md`](hardware/BLE_FIRMWARE_UPDATE.md)).
+
+**Who may update.** Any app that can already drive the node: a bonded Bluetooth phone (LE Secure
+Connections), the USB cable, or a TCP link past its PIN. There is no extra step, because that app
+can already read and change the node's keys and settings. A node built with a release public key
+(`Hooks::updateKey`) also requires the image to be signed; no released build sets one yet.
+
+**The exchange.**
+
+| Step | App sends | Node answers |
+|---|---|---|
+| 1 | `UpdateBegin{size, sha512, version, signature?}` | `UpdateStatus{RECEIVING, next_offset 0, size, max_data, window}` or an `Error` |
+| 2 | `UpdateData{offset, data}`, `window` of them, only the last with a `req_id` | one `UpdateStatus` for the frame with a `req_id`; `next_offset` is the next byte the node wants |
+| 3 | repeat 2 from `next_offset` until it equals `size` | |
+| 4 | `UpdateEnd` | `UpdateStatus{DONE}`, then the node restarts about 1.5 s later; or `UpdateStatus{FAILED, detail}` |
+
+- `max_data` is 144 bytes and `window` is 8. A data frame without a `req_id` is not answered when it
+  is accepted. A frame at the wrong offset is not written and is always answered, so the app learns
+  where to resume. The app resends from `next_offset`; nothing is ever written twice or out of order.
+- `UpdateAbort` drops the transfer and answers `UpdateStatus{IDLE}`. So do 60 s with no data
+  (which is also what ends a transfer whose link closed) and a new `Hello` on the link that started
+  it.
+- One transfer at a time, tied to the connection that sent `UpdateBegin`. Another connection's
+  `UpdateBegin` gets `BAD_ARGUMENT` while it is live.
+- `UpdateBegin` and `UpdateEnd` are refused with `SEND_FAILED` while an SOS runs and when the
+  battery is known to be under 20 %. `BAD_ARGUMENT` for a size under 64 KB or over
+  `update_max_bytes`, or a hash that is not 64 bytes.
+- The node keeps relaying and messaging during a transfer.
+
+**Checks before the switch.** All must pass at `UpdateEnd`, or the answer is `FAILED` with a
+`detail` meant for the user and the image is dropped:
+
+1. every byte arrived (`next_offset == size`);
+2. SHA-512 of what was written equals `UpdateBegin.sha512`;
+3. the image contains this board's firmware name, `ghostwave-<board>` followed by a space, so
+   firmware for another board is refused;
+4. where the node has a release key: `signature` is a valid Ed25519 signature of
+   `"ghostwave-fw-v1" || "ghostwave-<board> " || size (4 bytes, little endian) || sha512`;
+5. the platform accepts the image (ESP-IDF's own image check).
+
+**After the restart.** The new firmware runs on trial. Once its main loop has run for 20 s with the
+radio working, it confirms itself. If the radio does not start, it marks itself bad and restarts into
+the old firmware; if it crashes or hangs before confirming, the boot loader does the same. The app
+tells the two outcomes apart by `NodeInfo.firmware` after it reconnects.
+
+**The image.** `UpdateData` carries the application image exactly as it sits in a firmware slot.
+Releases publish one whole-flash image per board (`firmware-merged.bin` in the installer ZIP); the
+app reads the partition table at `0x8000` in it, finds the first firmware slot and sends the image
+that starts there, to the length its header gives.
+
+**USB flashing afterwards.** After an update over the link the board may run from its second slot.
+A tool that writes only the application at `0x10000` then changes the slot that is not in use. Flash
+the whole image (the web flasher and `pio run -t upload` do), which also resets the slot choice.

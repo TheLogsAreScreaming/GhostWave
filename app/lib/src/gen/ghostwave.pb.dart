@@ -117,6 +117,10 @@ enum ToRadio_Request {
   restart,
   cancelSend,
   powerOff,
+  updateBegin,
+  updateData,
+  updateEnd,
+  updateAbort,
   notSet
 }
 
@@ -149,6 +153,10 @@ class ToRadio extends $pb.GeneratedMessage {
     Restart? restart,
     CancelSend? cancelSend,
     PowerOff? powerOff,
+    UpdateBegin? updateBegin,
+    UpdateData? updateData,
+    UpdateEnd? updateEnd,
+    UpdateAbort? updateAbort,
   }) {
     final result = ToRadio._();
     if (reqId != null) result.reqId = reqId;
@@ -178,6 +186,10 @@ class ToRadio extends $pb.GeneratedMessage {
     if (restart != null) result.restart = restart;
     if (cancelSend != null) result.cancelSend = cancelSend;
     if (powerOff != null) result.powerOff = powerOff;
+    if (updateBegin != null) result.updateBegin = updateBegin;
+    if (updateData != null) result.updateData = updateData;
+    if (updateEnd != null) result.updateEnd = updateEnd;
+    if (updateAbort != null) result.updateAbort = updateAbort;
     return result;
   }
 
@@ -217,6 +229,10 @@ class ToRadio extends $pb.GeneratedMessage {
     36: ToRadio_Request.restart,
     37: ToRadio_Request.cancelSend,
     38: ToRadio_Request.powerOff,
+    39: ToRadio_Request.updateBegin,
+    40: ToRadio_Request.updateData,
+    41: ToRadio_Request.updateEnd,
+    42: ToRadio_Request.updateAbort,
     0: ToRadio_Request.notSet
   };
   static final $pb.BuilderInfo _i = $pb.BuilderInfo(
@@ -250,7 +266,11 @@ class ToRadio extends $pb.GeneratedMessage {
       35,
       36,
       37,
-      38
+      38,
+      39,
+      40,
+      41,
+      42
     ])
     ..aI(1, _omitFieldNames ? '' : 'reqId', fieldType: $pb.PbFieldType.OU3)
     ..aOM<Hello>(10, _omitFieldNames ? '' : 'hello',
@@ -305,6 +325,14 @@ class ToRadio extends $pb.GeneratedMessage {
         subBuilder: CancelSend.$_createMessage)
     ..aOM<PowerOff>(38, _omitFieldNames ? '' : 'powerOff',
         subBuilder: PowerOff.$_createMessage)
+    ..aOM<UpdateBegin>(39, _omitFieldNames ? '' : 'updateBegin',
+        subBuilder: UpdateBegin.$_createMessage)
+    ..aOM<UpdateData>(40, _omitFieldNames ? '' : 'updateData',
+        subBuilder: UpdateData.$_createMessage)
+    ..aOM<UpdateEnd>(41, _omitFieldNames ? '' : 'updateEnd',
+        subBuilder: UpdateEnd.$_createMessage)
+    ..aOM<UpdateAbort>(42, _omitFieldNames ? '' : 'updateAbort',
+        subBuilder: UpdateAbort.$_createMessage)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -353,6 +381,10 @@ class ToRadio extends $pb.GeneratedMessage {
   @$pb.TagNumber(36)
   @$pb.TagNumber(37)
   @$pb.TagNumber(38)
+  @$pb.TagNumber(39)
+  @$pb.TagNumber(40)
+  @$pb.TagNumber(41)
+  @$pb.TagNumber(42)
   ToRadio_Request whichRequest() => _ToRadio_RequestByTag[$_whichOneof(0)]!;
   @$pb.TagNumber(10)
   @$pb.TagNumber(11)
@@ -380,6 +412,10 @@ class ToRadio extends $pb.GeneratedMessage {
   @$pb.TagNumber(36)
   @$pb.TagNumber(37)
   @$pb.TagNumber(38)
+  @$pb.TagNumber(39)
+  @$pb.TagNumber(40)
+  @$pb.TagNumber(41)
+  @$pb.TagNumber(42)
   void clearRequest() => $_clearField($_whichOneof(0));
 
   /// Echoed in every reply to this request. 0 = no reply correlation wanted.
@@ -687,6 +723,51 @@ class ToRadio extends $pb.GeneratedMessage {
   void clearPowerOff() => $_clearField(38);
   @$pb.TagNumber(38)
   PowerOff ensurePowerOff() => $_ensure(26);
+
+  /// protocol 1.21
+  @$pb.TagNumber(39)
+  UpdateBegin get updateBegin => $_getN(27);
+  @$pb.TagNumber(39)
+  set updateBegin(UpdateBegin value) => $_setField(39, value);
+  @$pb.TagNumber(39)
+  $core.bool hasUpdateBegin() => $_has(27);
+  @$pb.TagNumber(39)
+  void clearUpdateBegin() => $_clearField(39);
+  @$pb.TagNumber(39)
+  UpdateBegin ensureUpdateBegin() => $_ensure(27);
+
+  @$pb.TagNumber(40)
+  UpdateData get updateData => $_getN(28);
+  @$pb.TagNumber(40)
+  set updateData(UpdateData value) => $_setField(40, value);
+  @$pb.TagNumber(40)
+  $core.bool hasUpdateData() => $_has(28);
+  @$pb.TagNumber(40)
+  void clearUpdateData() => $_clearField(40);
+  @$pb.TagNumber(40)
+  UpdateData ensureUpdateData() => $_ensure(28);
+
+  @$pb.TagNumber(41)
+  UpdateEnd get updateEnd => $_getN(29);
+  @$pb.TagNumber(41)
+  set updateEnd(UpdateEnd value) => $_setField(41, value);
+  @$pb.TagNumber(41)
+  $core.bool hasUpdateEnd() => $_has(29);
+  @$pb.TagNumber(41)
+  void clearUpdateEnd() => $_clearField(41);
+  @$pb.TagNumber(41)
+  UpdateEnd ensureUpdateEnd() => $_ensure(29);
+
+  @$pb.TagNumber(42)
+  UpdateAbort get updateAbort => $_getN(30);
+  @$pb.TagNumber(42)
+  set updateAbort(UpdateAbort value) => $_setField(42, value);
+  @$pb.TagNumber(42)
+  $core.bool hasUpdateAbort() => $_has(30);
+  @$pb.TagNumber(42)
+  void clearUpdateAbort() => $_clearField(42);
+  @$pb.TagNumber(42)
+  UpdateAbort ensureUpdateAbort() => $_ensure(30);
 }
 
 /// Must be the first request. Reply: NodeInfo, then any replayed events.
@@ -2542,6 +2623,269 @@ class PowerOff extends $pb.GeneratedMessage {
   static PowerOff? _defaultInstance;
 }
 
+/// 1.21: a firmware update over the client link (docs/CLIENT_PROTOCOL.md §11).
+/// Only nodes whose NodeInfo.update_max_bytes is above 0 take one: boards with
+/// two firmware slots, where the boot loader goes back to the old firmware if
+/// the new one does not start. UpdateBegin opens a session and is answered with
+/// UpdateStatus; one session at a time. Refused with SEND_FAILED while an SOS
+/// runs or the battery is low.
+class UpdateBegin extends $pb.GeneratedMessage {
+  factory UpdateBegin({
+    $core.int? size,
+    $core.List<$core.int>? sha512,
+    $core.String? version,
+    $core.List<$core.int>? signature,
+  }) {
+    final result = UpdateBegin._();
+    if (size != null) result.size = size;
+    if (sha512 != null) result.sha512 = sha512;
+    if (version != null) result.version = version;
+    if (signature != null) result.signature = signature;
+    return result;
+  }
+
+  UpdateBegin._();
+
+  factory UpdateBegin.fromBuffer($core.List<$core.int> data,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      UpdateBegin()..mergeFromBuffer(data, registry);
+  factory UpdateBegin.fromJson($core.String json,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      UpdateBegin()..mergeFromJson(json, registry);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'UpdateBegin',
+      package:
+          const $pb.PackageName(_omitMessageNames ? '' : 'ghostwave.client.v1'),
+      createEmptyInstance: UpdateBegin.$_createMessage)
+    ..aI(1, _omitFieldNames ? '' : 'size', fieldType: $pb.PbFieldType.OU3)
+    ..a<$core.List<$core.int>>(
+        2, _omitFieldNames ? '' : 'sha512', $pb.PbFieldType.OY)
+    ..aOS(3, _omitFieldNames ? '' : 'version')
+    ..a<$core.List<$core.int>>(
+        4, _omitFieldNames ? '' : 'signature', $pb.PbFieldType.OY)
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  UpdateBegin clone() => deepCopy();
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  UpdateBegin copyWith(void Function(UpdateBegin) updates) =>
+      super.copyWith((message) => updates(message as UpdateBegin))
+          as UpdateBegin;
+
+  @$core.override
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  @$core.Deprecated('Use UpdateBegin() / UpdateBegin.new instead')
+  static UpdateBegin create() => UpdateBegin._();
+  static $pb.GeneratedMessage $_createMessage() => UpdateBegin._();
+  @$core.override
+  UpdateBegin createEmptyInstance() => UpdateBegin._();
+  @$core.pragma('dart2js:noInline')
+  static UpdateBegin getDefault() =>
+      _defaultInstance ??= $pb.GeneratedMessage.$_defaultFor<UpdateBegin>(
+          UpdateBegin.$_createMessage);
+  static UpdateBegin? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.int get size => $_getIZ(0);
+  @$pb.TagNumber(1)
+  set size($core.int value) => $_setUnsignedInt32(0, value);
+  @$pb.TagNumber(1)
+  $core.bool hasSize() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearSize() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  $core.List<$core.int> get sha512 => $_getN(1);
+  @$pb.TagNumber(2)
+  set sha512($core.List<$core.int> value) => $_setBytes(1, value);
+  @$pb.TagNumber(2)
+  $core.bool hasSha512() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearSha512() => $_clearField(2);
+
+  @$pb.TagNumber(3)
+  $core.String get version => $_getSZ(2);
+  @$pb.TagNumber(3)
+  set version($core.String value) => $_setString(2, value);
+  @$pb.TagNumber(3)
+  $core.bool hasVersion() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearVersion() => $_clearField(3);
+
+  @$pb.TagNumber(4)
+  $core.List<$core.int> get signature => $_getN(3);
+  @$pb.TagNumber(4)
+  set signature($core.List<$core.int> value) => $_setBytes(3, value);
+  @$pb.TagNumber(4)
+  $core.bool hasSignature() => $_has(3);
+  @$pb.TagNumber(4)
+  void clearSignature() => $_clearField(4);
+}
+
+/// The next bytes of the image. `offset` must equal UpdateStatus.next_offset;
+/// anything else is not written and is answered with UpdateStatus so the app
+/// can resume there. A frame with a req_id is answered with UpdateStatus once
+/// it is in flash; frames without one are not answered. At most
+/// UpdateStatus.window frames may be sent between two answers.
+class UpdateData extends $pb.GeneratedMessage {
+  factory UpdateData({
+    $core.int? offset,
+    $core.List<$core.int>? data,
+  }) {
+    final result = UpdateData._();
+    if (offset != null) result.offset = offset;
+    if (data != null) result.data = data;
+    return result;
+  }
+
+  UpdateData._();
+
+  factory UpdateData.fromBuffer($core.List<$core.int> data,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      UpdateData()..mergeFromBuffer(data, registry);
+  factory UpdateData.fromJson($core.String json,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      UpdateData()..mergeFromJson(json, registry);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'UpdateData',
+      package:
+          const $pb.PackageName(_omitMessageNames ? '' : 'ghostwave.client.v1'),
+      createEmptyInstance: UpdateData.$_createMessage)
+    ..aI(1, _omitFieldNames ? '' : 'offset', fieldType: $pb.PbFieldType.OU3)
+    ..a<$core.List<$core.int>>(
+        2, _omitFieldNames ? '' : 'data', $pb.PbFieldType.OY)
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  UpdateData clone() => deepCopy();
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  UpdateData copyWith(void Function(UpdateData) updates) =>
+      super.copyWith((message) => updates(message as UpdateData)) as UpdateData;
+
+  @$core.override
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  @$core.Deprecated('Use UpdateData() / UpdateData.new instead')
+  static UpdateData create() => UpdateData._();
+  static $pb.GeneratedMessage $_createMessage() => UpdateData._();
+  @$core.override
+  UpdateData createEmptyInstance() => UpdateData._();
+  @$core.pragma('dart2js:noInline')
+  static UpdateData getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<UpdateData>(UpdateData.$_createMessage);
+  static UpdateData? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.int get offset => $_getIZ(0);
+  @$pb.TagNumber(1)
+  set offset($core.int value) => $_setUnsignedInt32(0, value);
+  @$pb.TagNumber(1)
+  $core.bool hasOffset() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearOffset() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  $core.List<$core.int> get data => $_getN(1);
+  @$pb.TagNumber(2)
+  set data($core.List<$core.int> value) => $_setBytes(1, value);
+  @$pb.TagNumber(2)
+  $core.bool hasData() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearData() => $_clearField(2);
+}
+
+/// Every byte is sent: the node checks the size, the hash, that the image was
+/// built for this board and (where it holds a release key) the signature. If
+/// all pass it selects the new firmware, answers UpdateStatus{DONE} and
+/// restarts about 1.5 s later.
+class UpdateEnd extends $pb.GeneratedMessage {
+  factory UpdateEnd() => UpdateEnd._();
+
+  UpdateEnd._();
+
+  factory UpdateEnd.fromBuffer($core.List<$core.int> data,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      UpdateEnd()..mergeFromBuffer(data, registry);
+  factory UpdateEnd.fromJson($core.String json,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      UpdateEnd()..mergeFromJson(json, registry);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'UpdateEnd',
+      package:
+          const $pb.PackageName(_omitMessageNames ? '' : 'ghostwave.client.v1'),
+      createEmptyInstance: UpdateEnd.$_createMessage)
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  UpdateEnd clone() => deepCopy();
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  UpdateEnd copyWith(void Function(UpdateEnd) updates) =>
+      super.copyWith((message) => updates(message as UpdateEnd)) as UpdateEnd;
+
+  @$core.override
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  @$core.Deprecated('Use UpdateEnd() / UpdateEnd.new instead')
+  static UpdateEnd create() => UpdateEnd._();
+  static $pb.GeneratedMessage $_createMessage() => UpdateEnd._();
+  @$core.override
+  UpdateEnd createEmptyInstance() => UpdateEnd._();
+  @$core.pragma('dart2js:noInline')
+  static UpdateEnd getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<UpdateEnd>(UpdateEnd.$_createMessage);
+  static UpdateEnd? _defaultInstance;
+}
+
+/// Drops the session and what was written. The running firmware is untouched.
+class UpdateAbort extends $pb.GeneratedMessage {
+  factory UpdateAbort() => UpdateAbort._();
+
+  UpdateAbort._();
+
+  factory UpdateAbort.fromBuffer($core.List<$core.int> data,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      UpdateAbort()..mergeFromBuffer(data, registry);
+  factory UpdateAbort.fromJson($core.String json,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      UpdateAbort()..mergeFromJson(json, registry);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'UpdateAbort',
+      package:
+          const $pb.PackageName(_omitMessageNames ? '' : 'ghostwave.client.v1'),
+      createEmptyInstance: UpdateAbort.$_createMessage)
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  UpdateAbort clone() => deepCopy();
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  UpdateAbort copyWith(void Function(UpdateAbort) updates) =>
+      super.copyWith((message) => updates(message as UpdateAbort))
+          as UpdateAbort;
+
+  @$core.override
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  @$core.Deprecated('Use UpdateAbort() / UpdateAbort.new instead')
+  static UpdateAbort create() => UpdateAbort._();
+  static $pb.GeneratedMessage $_createMessage() => UpdateAbort._();
+  @$core.override
+  UpdateAbort createEmptyInstance() => UpdateAbort._();
+  @$core.pragma('dart2js:noInline')
+  static UpdateAbort getDefault() =>
+      _defaultInstance ??= $pb.GeneratedMessage.$_defaultFor<UpdateAbort>(
+          UpdateAbort.$_createMessage);
+  static UpdateAbort? _defaultInstance;
+}
+
 enum FromRadio_Event {
   nodeInfo,
   text,
@@ -2568,6 +2912,7 @@ enum FromRadio_Event {
   settings,
   nodeTelemetry,
   sendCancelled,
+  updateStatus,
   notSet
 }
 
@@ -2600,6 +2945,7 @@ class FromRadio extends $pb.GeneratedMessage {
     Settings? settings,
     NodeTelemetry? nodeTelemetry,
     SendCancelled? sendCancelled,
+    UpdateStatus? updateStatus,
   }) {
     final result = FromRadio._();
     if (reqId != null) result.reqId = reqId;
@@ -2629,6 +2975,7 @@ class FromRadio extends $pb.GeneratedMessage {
     if (settings != null) result.settings = settings;
     if (nodeTelemetry != null) result.nodeTelemetry = nodeTelemetry;
     if (sendCancelled != null) result.sendCancelled = sendCancelled;
+    if (updateStatus != null) result.updateStatus = updateStatus;
     return result;
   }
 
@@ -2667,6 +3014,7 @@ class FromRadio extends $pb.GeneratedMessage {
     32: FromRadio_Event.settings,
     34: FromRadio_Event.nodeTelemetry,
     35: FromRadio_Event.sendCancelled,
+    36: FromRadio_Event.updateStatus,
     0: FromRadio_Event.notSet
   };
   static final $pb.BuilderInfo _i = $pb.BuilderInfo(
@@ -2699,7 +3047,8 @@ class FromRadio extends $pb.GeneratedMessage {
       31,
       32,
       34,
-      35
+      35,
+      36
     ])
     ..aI(1, _omitFieldNames ? '' : 'reqId', fieldType: $pb.PbFieldType.OU3)
     ..aOB(2, _omitFieldNames ? '' : 'replayed')
@@ -2752,6 +3101,8 @@ class FromRadio extends $pb.GeneratedMessage {
         subBuilder: NodeTelemetry.$_createMessage)
     ..aOM<SendCancelled>(35, _omitFieldNames ? '' : 'sendCancelled',
         subBuilder: SendCancelled.$_createMessage)
+    ..aOM<UpdateStatus>(36, _omitFieldNames ? '' : 'updateStatus',
+        subBuilder: UpdateStatus.$_createMessage)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -2799,6 +3150,7 @@ class FromRadio extends $pb.GeneratedMessage {
   @$pb.TagNumber(32)
   @$pb.TagNumber(34)
   @$pb.TagNumber(35)
+  @$pb.TagNumber(36)
   FromRadio_Event whichEvent() => _FromRadio_EventByTag[$_whichOneof(0)]!;
   @$pb.TagNumber(10)
   @$pb.TagNumber(11)
@@ -2825,6 +3177,7 @@ class FromRadio extends $pb.GeneratedMessage {
   @$pb.TagNumber(32)
   @$pb.TagNumber(34)
   @$pb.TagNumber(35)
+  @$pb.TagNumber(36)
   void clearEvent() => $_clearField($_whichOneof(0));
 
   @$pb.TagNumber(1)
@@ -3127,6 +3480,18 @@ class FromRadio extends $pb.GeneratedMessage {
   void clearSendCancelled() => $_clearField(35);
   @$pb.TagNumber(35)
   SendCancelled ensureSendCancelled() => $_ensure(26);
+
+  /// protocol 1.21
+  @$pb.TagNumber(36)
+  UpdateStatus get updateStatus => $_getN(27);
+  @$pb.TagNumber(36)
+  set updateStatus(UpdateStatus value) => $_setField(36, value);
+  @$pb.TagNumber(36)
+  $core.bool hasUpdateStatus() => $_has(27);
+  @$pb.TagNumber(36)
+  void clearUpdateStatus() => $_clearField(36);
+  @$pb.TagNumber(36)
+  UpdateStatus ensureUpdateStatus() => $_ensure(27);
 }
 
 class NodeInfo extends $pb.GeneratedMessage {
@@ -3141,6 +3506,7 @@ class NodeInfo extends $pb.GeneratedMessage {
     $core.int? maxTextBytes,
     $core.int? protocolMinor,
     $core.int? maxChannelTextBytes,
+    $core.int? updateMaxBytes,
   }) {
     final result = NodeInfo._();
     if (protocolVersion != null) result.protocolVersion = protocolVersion;
@@ -3154,6 +3520,7 @@ class NodeInfo extends $pb.GeneratedMessage {
     if (protocolMinor != null) result.protocolMinor = protocolMinor;
     if (maxChannelTextBytes != null)
       result.maxChannelTextBytes = maxChannelTextBytes;
+    if (updateMaxBytes != null) result.updateMaxBytes = updateMaxBytes;
     return result;
   }
 
@@ -3187,6 +3554,8 @@ class NodeInfo extends $pb.GeneratedMessage {
     ..aI(9, _omitFieldNames ? '' : 'protocolMinor',
         fieldType: $pb.PbFieldType.OU3)
     ..aI(10, _omitFieldNames ? '' : 'maxChannelTextBytes',
+        fieldType: $pb.PbFieldType.OU3)
+    ..aI(11, _omitFieldNames ? '' : 'updateMaxBytes',
         fieldType: $pb.PbFieldType.OU3)
     ..hasRequiredFields = false;
 
@@ -3299,6 +3668,15 @@ class NodeInfo extends $pb.GeneratedMessage {
   $core.bool hasMaxChannelTextBytes() => $_has(9);
   @$pb.TagNumber(10)
   void clearMaxChannelTextBytes() => $_clearField(10);
+
+  @$pb.TagNumber(11)
+  $core.int get updateMaxBytes => $_getIZ(10);
+  @$pb.TagNumber(11)
+  set updateMaxBytes($core.int value) => $_setUnsignedInt32(10, value);
+  @$pb.TagNumber(11)
+  $core.bool hasUpdateMaxBytes() => $_has(10);
+  @$pb.TagNumber(11)
+  void clearUpdateMaxBytes() => $_clearField(11);
 }
 
 class TextMessage extends $pb.GeneratedMessage {
@@ -3530,6 +3908,127 @@ class Delivered extends $pb.GeneratedMessage {
   $core.bool hasProof() => $_has(4);
   @$pb.TagNumber(5)
   void clearProof() => $_clearField(5);
+}
+
+/// 1.21: where a firmware update stands. The answer to UpdateBegin, UpdateEnd,
+/// UpdateAbort and to every UpdateData that carries a req_id or is refused.
+class UpdateStatus extends $pb.GeneratedMessage {
+  factory UpdateStatus({
+    UpdateStatus_State? state,
+    $core.int? nextOffset,
+    $core.int? size,
+    $core.int? maxData,
+    $core.int? window,
+    $core.String? detail,
+  }) {
+    final result = UpdateStatus._();
+    if (state != null) result.state = state;
+    if (nextOffset != null) result.nextOffset = nextOffset;
+    if (size != null) result.size = size;
+    if (maxData != null) result.maxData = maxData;
+    if (window != null) result.window = window;
+    if (detail != null) result.detail = detail;
+    return result;
+  }
+
+  UpdateStatus._();
+
+  factory UpdateStatus.fromBuffer($core.List<$core.int> data,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      UpdateStatus()..mergeFromBuffer(data, registry);
+  factory UpdateStatus.fromJson($core.String json,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      UpdateStatus()..mergeFromJson(json, registry);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'UpdateStatus',
+      package:
+          const $pb.PackageName(_omitMessageNames ? '' : 'ghostwave.client.v1'),
+      createEmptyInstance: UpdateStatus.$_createMessage)
+    ..aE<UpdateStatus_State>(1, _omitFieldNames ? '' : 'state',
+        enumValues: UpdateStatus_State.values)
+    ..aI(2, _omitFieldNames ? '' : 'nextOffset', fieldType: $pb.PbFieldType.OU3)
+    ..aI(3, _omitFieldNames ? '' : 'size', fieldType: $pb.PbFieldType.OU3)
+    ..aI(4, _omitFieldNames ? '' : 'maxData', fieldType: $pb.PbFieldType.OU3)
+    ..aI(5, _omitFieldNames ? '' : 'window', fieldType: $pb.PbFieldType.OU3)
+    ..aOS(6, _omitFieldNames ? '' : 'detail')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  UpdateStatus clone() => deepCopy();
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  UpdateStatus copyWith(void Function(UpdateStatus) updates) =>
+      super.copyWith((message) => updates(message as UpdateStatus))
+          as UpdateStatus;
+
+  @$core.override
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  @$core.Deprecated('Use UpdateStatus() / UpdateStatus.new instead')
+  static UpdateStatus create() => UpdateStatus._();
+  static $pb.GeneratedMessage $_createMessage() => UpdateStatus._();
+  @$core.override
+  UpdateStatus createEmptyInstance() => UpdateStatus._();
+  @$core.pragma('dart2js:noInline')
+  static UpdateStatus getDefault() =>
+      _defaultInstance ??= $pb.GeneratedMessage.$_defaultFor<UpdateStatus>(
+          UpdateStatus.$_createMessage);
+  static UpdateStatus? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  UpdateStatus_State get state => $_getN(0);
+  @$pb.TagNumber(1)
+  set state(UpdateStatus_State value) => $_setField(1, value);
+  @$pb.TagNumber(1)
+  $core.bool hasState() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearState() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  $core.int get nextOffset => $_getIZ(1);
+  @$pb.TagNumber(2)
+  set nextOffset($core.int value) => $_setUnsignedInt32(1, value);
+  @$pb.TagNumber(2)
+  $core.bool hasNextOffset() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearNextOffset() => $_clearField(2);
+
+  @$pb.TagNumber(3)
+  $core.int get size => $_getIZ(2);
+  @$pb.TagNumber(3)
+  set size($core.int value) => $_setUnsignedInt32(2, value);
+  @$pb.TagNumber(3)
+  $core.bool hasSize() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearSize() => $_clearField(3);
+
+  @$pb.TagNumber(4)
+  $core.int get maxData => $_getIZ(3);
+  @$pb.TagNumber(4)
+  set maxData($core.int value) => $_setUnsignedInt32(3, value);
+  @$pb.TagNumber(4)
+  $core.bool hasMaxData() => $_has(3);
+  @$pb.TagNumber(4)
+  void clearMaxData() => $_clearField(4);
+
+  @$pb.TagNumber(5)
+  $core.int get window => $_getIZ(4);
+  @$pb.TagNumber(5)
+  set window($core.int value) => $_setUnsignedInt32(4, value);
+  @$pb.TagNumber(5)
+  $core.bool hasWindow() => $_has(4);
+  @$pb.TagNumber(5)
+  void clearWindow() => $_clearField(5);
+
+  @$pb.TagNumber(6)
+  $core.String get detail => $_getSZ(5);
+  @$pb.TagNumber(6)
+  set detail($core.String value) => $_setString(5, value);
+  @$pb.TagNumber(6)
+  $core.bool hasDetail() => $_has(5);
+  @$pb.TagNumber(6)
+  void clearDetail() => $_clearField(6);
 }
 
 /// 1.15: reply to CancelSend.

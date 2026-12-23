@@ -35,7 +35,8 @@ static bool sameTo(const ToRadio& a, const ToRadio& b) {
          a.x25519Pub == b.x25519Pub && a.name == b.name && a.pos == b.pos &&
          a.batteryPct == b.batteryPct && a.accuracyM == b.accuracyM && a.channel == b.channel && a.psk == b.psk &&
          a.clientShare == b.clientShare && a.pinProof == b.pinProof && a.on == b.on && a.settings == b.settings &&
-         a.msgId == b.msgId;
+         a.msgId == b.msgId && a.updSize == b.updSize && a.offset == b.offset && a.sha512 == b.sha512 &&
+         a.signature == b.signature && a.data == b.data && a.version == b.version;
 }
 
 static bool sameFrom(const FromRadio& a, const FromRadio& b) {
@@ -49,6 +50,8 @@ static bool sameFrom(const FromRadio& a, const FromRadio& b) {
          a.batteryPct == b.batteryPct && a.isNew == b.isNew && a.pinned == b.pinned && a.verified == b.verified &&
          a.count == b.count && a.status == b.status && a.error == b.error && a.detail == b.detail &&
          a.protocolMinor == b.protocolMinor && a.maxChannelTextBytes == b.maxChannelTextBytes &&
+         a.updateMaxBytes == b.updateMaxBytes && a.updState == b.updState && a.nextOffset == b.nextOffset &&
+         a.updSize == b.updSize && a.maxData == b.maxData && a.window == b.window &&
          a.channel == b.channel && a.psk == b.psk && a.nonce == b.nonce && a.rssiDbm == b.rssiDbm &&
          a.answered == b.answered && a.reverseDbm == b.reverseDbm && a.fwdNodes == b.fwdNodes &&
          a.fwdRssi == b.fwdRssi && a.backNodes == b.backNodes && a.backRssi == b.backRssi &&
@@ -132,6 +135,18 @@ static std::vector<ToRadio> sampleTo() {
   m = {}, m.reqId = 31, m.kind = ToKind::CancelSend, m.msgId = 0xA1B2C3D4;   // 1.15
   v.push_back(m);
   m = {}, m.reqId = 32, m.kind = ToKind::PowerOff;   // 1.16, no fields
+  v.push_back(m);
+  // 1.21: the largest of each, which must still fit one frame
+  m = {}, m.reqId = 0xFFFFFFFF, m.kind = ToKind::UpdateBegin, m.updSize = 0xFFFFFFFF, m.sha512 = Bytes(64, 0xAB);
+  m.signature = Bytes(64, 0xCD), m.version = "0.1.0-dev.9999";
+  v.push_back(m);
+  m = {}, m.reqId = 0xFFFFFFFF, m.kind = ToKind::UpdateData, m.offset = 0xFFFFFFFF, m.data = Bytes(144, 0xEE);
+  v.push_back(m);
+  m = {}, m.kind = ToKind::UpdateData, m.data = Bytes(1, 0);   // offset 0, no reply wanted
+  v.push_back(m);
+  m = {}, m.reqId = 33, m.kind = ToKind::UpdateEnd;
+  v.push_back(m);
+  m = {}, m.reqId = 34, m.kind = ToKind::UpdateAbort;
   v.push_back(m);
   m = {}, m.reqId = 19, m.kind = ToKind::Hello, m.protocolVersion = 1, m.clientName = "app", m.clientShare = Bytes(16, 7),
   m.pinProof = key(2);   // 1.2
@@ -224,6 +239,13 @@ static std::vector<FromRadio> sampleFrom() {
   m = {}, m.reqId = 88, m.kind = FromKind::SendCancelled, m.msgId = 0xA1B2C3D4;   // 1.15
   v.push_back(m);
   m = {}, m.reqId = 89, m.kind = FromKind::SendCancelled, m.msgId = 5, m.copiesOut = true;
+  v.push_back(m);
+  m = {}, m.reqId = 0xFFFFFFFF, m.kind = FromKind::UpdateStatus, m.updState = 3, m.nextOffset = 0xFFFFFFFF;   // 1.21
+  m.updSize = 0xFFFFFFFF, m.maxData = 144, m.window = 8, m.detail = "this firmware is for a different board";
+  v.push_back(m);
+  m = {}, m.reqId = 90, m.kind = FromKind::UpdateStatus;   // idle: every field at its default
+  v.push_back(m);
+  m = {}, m.reqId = 91, m.kind = FromKind::NodeInfo, m.protocolVersion = 1, m.nodeId = 7, m.updateMaxBytes = 3342336;
   v.push_back(m);
   m = {}, m.kind = FromKind::ChannelMessage, m.channel = "camp", m.src = 1, m.msgId = 2, m.text = B("x");
   m.rssiDbm.set(-1);
@@ -319,6 +341,38 @@ static void testGolden() {
   const uint8_t delFrame[] = {0x94, 0xC3, 0x0F, 0x00, 0x01, 0x62, 0x0C, 0x0D, 0xD4, 0xC3,
                               0xB2, 0xA1, 0x15, 0x04, 0x03, 0x02, 0x01, 0x18, 0x2A};
   CHECK(fr.size() == sizeof delFrame && std::memcmp(fr.data(), delFrame, fr.size()) == 0);
+  // 1.21 firmware update: the bytes the app's generated protobuf code writes
+  // (app/test/link/frame_codec_test.dart holds the same three frames).
+  {
+    ToRadio b;
+    b.reqId = 5, b.kind = ToKind::UpdateBegin, b.updSize = 70000, b.sha512 = Bytes(64, 0xAB), b.version = "0.1.0-dev.22";
+    const uint8_t beginFrame[] = {0x94, 0xC3, 0x5A, 0x00, 0x01, 0x08, 0x05, 0xBA, 0x02, 0x54, 0x08, 0xF0, 0xA2, 0x04, 0x12, 0x40, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0x1A, 0x0C, 0x30, 0x2E, 0x31, 0x2E, 0x30, 0x2D, 0x64, 0x65, 0x76, 0x2E, 0x32, 0x32};
+    Bytes f;
+    CHECK(frameTo(b, f));
+    CHECK(f.size() == sizeof beginFrame && std::memcmp(f.data(), beginFrame, f.size()) == 0);
+    ToRadio back;
+    CHECK(decodeTo(beginFrame + 5, sizeof beginFrame - 5, back));
+    CHECK(back.kind == ToKind::UpdateBegin && back.reqId == 5 && back.updSize == 70000);
+    CHECK(back.sha512 == Bytes(64, 0xAB) && back.version == "0.1.0-dev.22" && back.signature.empty());
+
+    ToRadio u;
+    u.kind = ToKind::UpdateData, u.offset = 144, u.data = Bytes{1, 2, 3};
+    const uint8_t dataFrame[] = {0x94, 0xC3, 0x0C, 0x00, 0x01, 0xC2, 0x02, 0x08, 0x08, 0x90, 0x01, 0x12, 0x03, 0x01, 0x02, 0x03};
+    f.clear();
+    CHECK(frameTo(u, f));
+    CHECK(f.size() == sizeof dataFrame && std::memcmp(f.data(), dataFrame, f.size()) == 0);
+    back = {};
+    CHECK(decodeTo(dataFrame + 5, sizeof dataFrame - 5, back));
+    CHECK(back.kind == ToKind::UpdateData && back.reqId == 0 && back.offset == 144 && back.data == Bytes({1, 2, 3}));
+
+    FromRadio st;
+    st.reqId = 6, st.kind = FromKind::UpdateStatus, st.updState = 1, st.nextOffset = 1152, st.updSize = 70000;
+    st.maxData = 144, st.window = 8;
+    const uint8_t statusFrame[] = {0x94, 0xC3, 0x14, 0x00, 0x01, 0x08, 0x06, 0xA2, 0x02, 0x0E, 0x08, 0x01, 0x10, 0x80, 0x09, 0x18, 0xF0, 0xA2, 0x04, 0x20, 0x90, 0x01, 0x28, 0x08};
+    f.clear();
+    CHECK(frameFrom(st, f));
+    CHECK(f.size() == sizeof statusFrame && std::memcmp(f.data(), statusFrame, f.size()) == 0);
+  }
   // 1.18: proof = 2 is field 5, varint; 0 (an older node's receipt) is not sent at all
   d.proof = 2;
   fr.clear();
@@ -406,12 +460,12 @@ static void testUnknownAndMalformed() {
   const uint8_t future[] = {0x08, 0x05, 0x9A, 0x06, 0x02, 0x08, 0x01};
   CHECK(decodeTo(future, sizeof future, t) && t.kind == ToKind::None && t.reqId == 5);
   // unused oneof numbers (between and after this version's) are skipped too
-  for (uint8_t f : {32, 33, 34, 39, 40}) {
+  for (uint8_t f : {32, 33, 34, 43, 44}) {
     const uint8_t other[] = {0x08, 0x05, static_cast<uint8_t>(((f << 3) | 2) | 0x80),
                              static_cast<uint8_t>(((f << 3) | 2) >> 7), 0x02, 0x08, 0x01};   // tag is a 2-byte varint
     CHECK(decodeTo(other, sizeof other, t) && t.kind == ToKind::None && t.reqId == 5);
   }
-  for (uint8_t f : {33, 36, 37}) {
+  for (uint8_t f : {33, 37, 38}) {
     FromRadio fr;
     const uint8_t other[] = {0x08, 0x05, static_cast<uint8_t>(((f << 3) | 2) | 0x80),
                              static_cast<uint8_t>(((f << 3) | 2) >> 7), 0x02, 0x08, 0x01};   // tag is a 2-byte varint

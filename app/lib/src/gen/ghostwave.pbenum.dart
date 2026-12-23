@@ -14,6 +14,31 @@ import 'dart:core' as $core;
 
 import 'package:protobuf/protobuf.dart' as $pb;
 
+class UpdateStatus_State extends $pb.ProtobufEnum {
+  static const UpdateStatus_State IDLE =
+      UpdateStatus_State._(0, _omitEnumNames ? '' : 'IDLE');
+  static const UpdateStatus_State RECEIVING =
+      UpdateStatus_State._(1, _omitEnumNames ? '' : 'RECEIVING');
+  static const UpdateStatus_State DONE =
+      UpdateStatus_State._(2, _omitEnumNames ? '' : 'DONE');
+  static const UpdateStatus_State FAILED =
+      UpdateStatus_State._(3, _omitEnumNames ? '' : 'FAILED');
+
+  static const $core.List<UpdateStatus_State> values = <UpdateStatus_State>[
+    IDLE,
+    RECEIVING,
+    DONE,
+    FAILED,
+  ];
+
+  static final $core.List<UpdateStatus_State?> _byValue =
+      $pb.ProtobufEnum.$_initByValueList(values, 3);
+  static UpdateStatus_State? valueOf($core.int value) =>
+      value < 0 || value >= _byValue.length ? null : _byValue[value];
+
+  const UpdateStatus_State._(super.value, super.name);
+}
+
 class Error_Code extends $pb.ProtobufEnum {
   static const Error_Code NONE = Error_Code._(0, _omitEnumNames ? '' : 'NONE');
   static const Error_Code BAD_FRAME =

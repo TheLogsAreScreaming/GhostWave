@@ -24,6 +24,7 @@ add_library(ghostwave_core
   core/src/router.cpp
   core/src/client_proto.cpp
   core/src/client_handler.cpp
+  core/src/firmware_update.cpp
   core/src/channel_book.cpp
   core/src/frame_chunker.cpp)
 target_include_directories(ghostwave_core PUBLIC core/include)
@@ -51,7 +52,7 @@ if(GHOSTWAVE_BUILD_TESTS)
   target_compile_options(ghostwave_diagnostics_tests PRIVATE -Wall -Wextra)
   add_test(NAME ghostwave_diagnostics_tests COMMAND ghostwave_diagnostics_tests)
   add_executable(ghostwave_client_handler_tests tests/test_client_handler.cpp)
-  target_link_libraries(ghostwave_client_handler_tests ghostwave_core)
+  target_link_libraries(ghostwave_client_handler_tests ghostwave_core monocypher)
   target_compile_options(ghostwave_client_handler_tests PRIVATE -Wall -Wextra)
   add_test(NAME ghostwave_client_handler_tests COMMAND ghostwave_client_handler_tests)
   add_executable(ghostwave_ble_framing_tests tests/test_ble_framing.cpp)

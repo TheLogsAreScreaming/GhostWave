@@ -1078,6 +1078,14 @@ class MeshController extends Notifier<MeshState> {
     await session.request(pb.ToRadio(restart: pb.Restart()));
   }
 
+  /// Whether to offer firmware updates for the connected node: every radio
+  /// board gets the entry, and the update screen says why when a board can't
+  /// take one over the link (too old, or a board with a single firmware slot).
+  bool get nodeIsRadioBoard {
+    final s = _link.state;
+    return s is LinkUp && s.info.firmware.startsWith('ghostwave-');
+  }
+
   /// Whether the connected node can be powered off from the app (PowerOff,
   /// protocol 1.16). Only radio boards: a Pi node answers UNKNOWN_REQUEST.
   bool get nodeCanPowerOff {

@@ -3,6 +3,7 @@
 // MCU firmware's BLE link share: Hello gating, replies, the offline event
 // queue and its replay on Hello, bad frames, multi-connection fan-out, and the
 // protocol 1.1 requests (group channels, SetName).
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <deque>
@@ -14,6 +15,7 @@
 #include "ghostwave/crypto.h"
 #include "ghostwave/client_proto.h"
 #include "ghostwave/router.h"
+#include "monocypher-ed25519.h"
 
 using namespace gw::client;
 
@@ -1274,7 +1276,376 @@ static void testPowerOff() {
   CHECK(v.size() == 1 && v[0].error == ErrorCode::UnknownRequest && v[0].reqId == 4 && calls == 1);
 }
 
+// A firmware slot in memory, with switches to make each step fail.
+struct FakeSink : UpdateSink {
+  uint32_t room = 1024 * 1024;
+  Bytes stored;
+  bool open = false, committed = false, failBegin = false, failWrite = false, failCommit = false;
+  int begins = 0, aborts = 0;
+  uint32_t maxBytes() const override { return room; }
+  bool begin(uint32_t, std::string& err) override {
+    ++begins;
+    if (failBegin) {
+      err = "flash is busy";
+      return false;
+    }
+    stored.clear();
+    open = true, committed = false;
+    return true;
+  }
+  bool write(const uint8_t* p, size_t n, std::string&) override {
+    if (failWrite || !open) return false;
+    stored.insert(stored.end(), p, p + n);
+    return true;
+  }
+  bool commit(std::string& err) override {
+    open = false;
+    if (failCommit) {
+      err = "not a firmware image";
+      return false;
+    }
+    committed = true;
+    return true;
+  }
+  void abort() override {
+    ++aborts;
+    open = false;
+    stored.clear();
+  }
+};
+
+// Firmware update (1.21): the whole exchange, and every way it must refuse.
+static void testUpdate() {
+  std::printf("client handler: firmware update\n");
+  NullRadio radio;
+  NullApp app;
+  gw::Config cfg = Rig::mkCfg();
+  gw::Router router(cfg, radio, app);
+  gw::Position pos;
+  FakeSink sink;
+  int restarts = 0;
+  uint8_t battery = 0xFF;
+  FakeTransport t;
+  Handler::Hooks hooks;
+  hooks.update = &sink;
+  hooks.restart = [&] {
+    ++restarts;
+    return true;
+  };
+  hooks.batteryPct = [&] { return battery; };
+  Handler h(router, Rig::ident(), pos, hooks, 0, t);   // firmware "ghostwave-test 1"
+  auto& c = t.add("ble");
+  auto& other = t.add("usb");
+  uint64_t now = 1000;
+  auto sendOn = [&](FakeTransport::C& k, const ToRadio& m) {
+    Bytes f;
+    CHECK(frameTo(m, f));
+    FrameReader in;
+    in.push(f.data(), f.size());
+    h.receive(k.conn, in, now);
+    return FakeTransport::drain(k);
+  };
+  auto send = [&](const ToRadio& m) { return sendOn(c, m); };
+  auto helloOn = [&](FakeTransport::C& k) {
+    ToRadio m;
+    m.reqId = 1, m.kind = ToKind::Hello, m.protocolVersion = 1;
+    return sendOn(k, m);
+  };
+  // An image for this board: the marker sits across the first frame's end.
+  Bytes image(70000);
+  for (size_t i = 0; i < image.size(); ++i) image[i] = static_cast<uint8_t>(i * 31 + (i >> 8));
+  const std::string marker = "ghostwave-test ";
+  std::memcpy(image.data() + UpdateReceiver::kMaxData - 5, marker.data(), marker.size());
+  auto hashOf = [](const Bytes& b) {
+    Bytes hsh(64);
+    crypto_sha512(hsh.data(), b.data(), b.size());
+    return hsh;
+  };
+  auto begin = [&](const Bytes& img, uint32_t reqId = 10) {
+    ToRadio m;
+    m.reqId = reqId, m.kind = ToKind::UpdateBegin, m.updSize = static_cast<uint32_t>(img.size());
+    m.sha512 = hashOf(img), m.version = "0.1.0-dev.99";
+    return m;
+  };
+  // Sends img[from, to) in full frames; only the last frame asks for an answer.
+  auto push = [&](const Bytes& img, size_t from, size_t to) {
+    std::vector<FromRadio> last;
+    for (size_t off = from; off < to;) {
+      size_t n = std::min<size_t>(UpdateReceiver::kMaxData, to - off);
+      ToRadio m;
+      m.kind = ToKind::UpdateData, m.offset = static_cast<uint32_t>(off);
+      m.data.assign(img.begin() + off, img.begin() + off + n);
+      off += n;
+      if (off == to) m.reqId = 77;
+      last = send(m);
+      if (off != to) CHECK(last.empty());   // written parts without a req_id are not answered
+    }
+    return last;
+  };
+  auto v = helloOn(c);
+  CHECK(v.size() == 1 && v[0].protocolMinor >= 21 && v[0].updateMaxBytes == sink.room);
+  helloOn(other);
+
+  // The whole thing, start to restart.
+  v = send(begin(image));
+  CHECK(v.size() == 1 && v[0].kind == FromKind::UpdateStatus && v[0].reqId == 10 && v[0].updState == 1 &&
+        v[0].nextOffset == 0 && v[0].updSize == image.size() && v[0].maxData == UpdateReceiver::kMaxData &&
+        v[0].window == UpdateReceiver::kWindow);
+  v = push(image, 0, 1440);
+  CHECK(v.size() == 1 && v[0].reqId == 77 && v[0].updState == 1 && v[0].nextOffset == 1440);
+  // Out of order: not written, and the answer says where to resume, even with no req_id.
+  ToRadio m;
+  m.kind = ToKind::UpdateData, m.offset = 2000, m.data = Bytes(10, 1);
+  v = send(m);
+  CHECK(v.size() == 1 && v[0].updState == 1 && v[0].nextOffset == 1440 && sink.stored.size() == 1440);
+  // Another connection can neither add to it, end it, cancel it nor start its own.
+  m = {}, m.kind = ToKind::UpdateData, m.offset = 1440, m.data = Bytes(10, 1);
+  v = sendOn(other, m);
+  CHECK(v.size() == 1 && v[0].nextOffset == 1440 && sink.stored.size() == 1440);
+  m = {}, m.reqId = 5, m.kind = ToKind::UpdateEnd;
+  v = sendOn(other, m);
+  CHECK(v.size() == 1 && v[0].updState == 1 && !sink.committed);
+  m = {}, m.reqId = 6, m.kind = ToKind::UpdateAbort;
+  v = sendOn(other, m);
+  CHECK(v.size() == 1 && v[0].updState == 1 && sink.aborts == 0);
+  v = sendOn(other, begin(image, 7));
+  CHECK(v.size() == 1 && v[0].error == ErrorCode::BadArgument);
+  // Ending early fails it.
+  v = push(image, 1440, image.size());
+  CHECK(v.size() == 1 && v[0].nextOffset == image.size());
+  m = {}, m.reqId = 11, m.kind = ToKind::UpdateEnd;
+  v = send(m);
+  CHECK(v.size() == 1 && v[0].kind == FromKind::UpdateStatus && v[0].reqId == 11 && v[0].updState == 2);
+  CHECK(sink.committed && sink.stored == image && restarts == 1 && sink.aborts == 0);
+
+  // Stopped short.
+  send(begin(image));
+  push(image, 0, 1440);
+  m = {}, m.reqId = 12, m.kind = ToKind::UpdateEnd;
+  v = send(m);
+  CHECK(v.size() == 1 && v[0].updState == 3 && !v[0].detail.empty() && !sink.committed && sink.aborts == 1);
+  // After a failure there is no session: data is refused and says so.
+  m = {}, m.kind = ToKind::UpdateData, m.offset = 1440, m.data = Bytes(10, 1);
+  v = send(m);
+  CHECK(v.size() == 1 && v[0].updState == 3);
+
+  // One wrong byte.
+  Bytes bad = image;
+  bad[40000] ^= 1;
+  ToRadio b = begin(image);
+  send(b);
+  push(bad, 0, bad.size());
+  m = {}, m.reqId = 13, m.kind = ToKind::UpdateEnd;
+  v = send(m);
+  CHECK(v.size() == 1 && v[0].updState == 3 && v[0].detail == "the firmware arrived damaged" && !sink.committed);
+
+  // Built for another board: the hash is right, the marker is missing.
+  Bytes foreign = image;
+  foreign[UpdateReceiver::kMaxData] = 'X';   // breaks "ghostwave-test "
+  send(begin(foreign));
+  push(foreign, 0, foreign.size());
+  v = send(m);
+  CHECK(v.size() == 1 && v[0].updState == 3 && v[0].detail == "this firmware is for a different board" &&
+        !sink.committed);
+  // A board whose name only starts the same ("ghostwave-test2 ") is another board.
+  Bytes longer = image;
+  std::memcpy(longer.data() + UpdateReceiver::kMaxData - 5, "ghostwave-test2 ", 16);
+  send(begin(longer));
+  push(longer, 0, longer.size());
+  v = send(m);
+  CHECK(v.size() == 1 && v[0].updState == 3 && !sink.committed);
+
+  // The board refuses what it stored.
+  sink.failCommit = true;
+  send(begin(image));
+  push(image, 0, image.size());
+  const int abortsBefore = sink.aborts;
+  v = send(m);
+  CHECK(v.size() == 1 && v[0].updState == 3 && v[0].detail == "not a firmware image" && restarts == 1 &&
+        sink.aborts == abortsBefore);
+  sink.failCommit = false;
+
+  // Flash stops taking writes partway.
+  send(begin(image));
+  push(image, 0, 1440);
+  sink.failWrite = true;
+  m = {}, m.kind = ToKind::UpdateData, m.offset = 1440, m.data = Bytes(10, 1);
+  v = send(m);
+  CHECK(v.size() == 1 && v[0].updState == 3);
+  sink.failWrite = false;
+
+  // Requests that never start a session.
+  ToRadio q = begin(image);
+  q.updSize = 100;
+  v = send(q);
+  CHECK(v.size() == 1 && v[0].error == ErrorCode::BadArgument);
+  q = begin(image), q.updSize = sink.room + 1;
+  v = send(q);
+  CHECK(v.size() == 1 && v[0].error == ErrorCode::BadArgument);
+  q = begin(image), q.sha512.resize(32);
+  v = send(q);
+  CHECK(v.size() == 1 && v[0].error == ErrorCode::BadArgument);
+  sink.failBegin = true;
+  v = send(begin(image));
+  CHECK(v.size() == 1 && v[0].error == ErrorCode::BadArgument && v[0].detail == "flash is busy");
+  sink.failBegin = false;
+  battery = 19;
+  v = send(begin(image));
+  CHECK(v.size() == 1 && v[0].error == ErrorCode::SendFailed);
+  battery = 20;
+  v = send(begin(image));
+  CHECK(v.size() == 1 && v[0].updState == 1);
+  // A part longer than allowed, or past the end, fails the session.
+  m = {}, m.kind = ToKind::UpdateData, m.offset = 0, m.data = Bytes(UpdateReceiver::kMaxData + 1, 1);
+  v = send(m);
+  CHECK(v.size() == 1 && v[0].updState == 3);
+
+  // Cancel: the owner may, and the slot is let go.
+  send(begin(image));
+  push(image, 0, 1440);
+  int aborts = sink.aborts;
+  m = {}, m.reqId = 14, m.kind = ToKind::UpdateAbort;
+  v = send(m);
+  CHECK(v.size() == 1 && v[0].kind == FromKind::UpdateStatus && v[0].updState == 0 && sink.aborts == aborts + 1);
+
+  // Begin again replaces the owner's own session from the start.
+  send(begin(image));
+  push(image, 0, 1440);
+  v = send(begin(image));
+  CHECK(v.size() == 1 && v[0].updState == 1 && v[0].nextOffset == 0 && sink.stored.empty());
+
+  // The app reconnects (a new Hello on the same link): the half-sent image is dropped.
+  push(image, 0, 1440);
+  c.conn.hello = false;
+  aborts = sink.aborts;
+  helloOn(c);
+  CHECK(sink.aborts == aborts + 1);
+  m = {}, m.kind = ToKind::UpdateData, m.offset = 1440, m.data = Bytes(10, 1);
+  v = send(m);
+  CHECK(v.size() == 1 && v[0].updState == 0);
+
+  // A session nobody feeds for a minute is dropped, and another app may then start.
+  send(begin(image));
+  push(image, 0, 1440);
+  now += UpdateReceiver::kIdleMs;
+  v = sendOn(other, begin(image, 20));
+  CHECK(v.size() == 1 && v[0].updState == 1 && v[0].nextOffset == 0);
+  m = {}, m.kind = ToKind::UpdateData, m.offset = 0, m.data = Bytes(10, 1);
+  v = send(m);   // the old owner is now the stranger
+  CHECK(v.size() == 1 && sink.stored.empty());
+  now += UpdateReceiver::kIdleMs;
+  m = {}, m.reqId = 21, m.kind = ToKind::UpdateEnd;
+  v = sendOn(other, m);
+  CHECK(v.size() == 1 && v[0].updState == 3 && v[0].detail == "the update stopped arriving");
+
+  // Never during an SOS: not to start, and not to finish one that was running.
+  CHECK(router.startSos("SOS (test)", 0xFF, 0xFF, now));
+  v = send(begin(image));
+  bool refused = false;
+  for (const auto& e : v) refused |= e.error == ErrorCode::SendFailed && e.reqId == 10;
+  CHECK(refused);
+  router.stopSos(now + 1);
+  FakeTransport::drain(c);
+  send(begin(image));
+  push(image, 0, image.size());
+  CHECK(router.startSos("SOS (test)", 0xFF, 0xFF, now + 70000));
+  FakeTransport::drain(c);
+  const int restartsBefore = restarts;
+  m = {}, m.reqId = 22, m.kind = ToKind::UpdateEnd;
+  v = send(m);
+  refused = false;
+  for (const auto& e : v) refused |= e.error == ErrorCode::SendFailed && e.reqId == 22;
+  CHECK(refused && restarts == restartsBefore);
+  router.stopSos(now + 70001);
+
+  // A node with no spare slot: UNKNOWN_REQUEST, and NodeInfo says 0.
+  FakeTransport t2;
+  Handler h2(router, Rig::ident(), pos, Handler::Hooks{}, 0, t2);
+  auto& c2 = t2.add("tcp");
+  auto send2 = [&](const ToRadio& x) {
+    Bytes f;
+    frameTo(x, f);
+    FrameReader in;
+    in.push(f.data(), f.size());
+    h2.receive(c2.conn, in, 1000);
+    return FakeTransport::drain(c2);
+  };
+  m = {}, m.reqId = 1, m.kind = ToKind::Hello, m.protocolVersion = 1;
+  v = send2(m);
+  CHECK(v.size() == 1 && v[0].updateMaxBytes == 0);
+  for (ToKind k : {ToKind::UpdateBegin, ToKind::UpdateData, ToKind::UpdateEnd, ToKind::UpdateAbort}) {
+    m = {}, m.reqId = 2, m.kind = k;
+    v = send2(m);
+    CHECK(v.size() == 1 && v[0].error == ErrorCode::UnknownRequest);
+  }
+
+  // Before Hello: refused like any request.
+  auto& c3 = t.add("ble2");
+  v = sendOn(c3, begin(image));
+  CHECK(v.size() == 1 && v[0].error == ErrorCode::NeedHello);
+}
+
+// With a release key the node takes only images signed for this board, this
+// size and this hash.
+static void testUpdateSigned() {
+  std::printf("client handler: signed firmware update\n");
+  NullRadio radio;
+  NullApp app;
+  gw::Config cfg = Rig::mkCfg();
+  gw::Router router(cfg, radio, app);
+  gw::Position pos;
+  FakeSink sink;
+  uint8_t seed[32], sk[64], pk[32];
+  for (int i = 0; i < 32; ++i) seed[i] = static_cast<uint8_t>(0x40 + i);
+  crypto_ed25519_key_pair(sk, pk, seed);
+  FakeTransport t;
+  Handler::Hooks hooks;
+  hooks.update = &sink;
+  hooks.updateKey = pk;
+  Handler h(router, Rig::ident(), pos, hooks, 0, t);
+  auto& c = t.add("ble");
+  auto send = [&](const ToRadio& m) {
+    Bytes f;
+    CHECK(frameTo(m, f));
+    FrameReader in;
+    in.push(f.data(), f.size());
+    h.receive(c.conn, in, 1000);
+    return FakeTransport::drain(c);
+  };
+  ToRadio m;
+  m.reqId = 1, m.kind = ToKind::Hello, m.protocolVersion = 1;
+  send(m);
+  Bytes image(70000, 0x5A);
+  Bytes hsh(64);
+  crypto_sha512(hsh.data(), image.data(), image.size());
+  auto sign = [&](const std::string& marker, uint32_t size) {
+    const std::string msg = UpdateReceiver::signedMessage(marker, size, hsh.data());
+    Bytes sig(64);
+    crypto_ed25519_sign(sig.data(), sk, reinterpret_cast<const uint8_t*>(msg.data()), msg.size());
+    return sig;
+  };
+  ToRadio b;
+  b.reqId = 2, b.kind = ToKind::UpdateBegin, b.updSize = 70000, b.sha512 = hsh, b.version = "0.1.0-dev.99";
+  auto v = send(b);   // unsigned
+  CHECK(v.size() == 1 && v[0].error == ErrorCode::BadArgument && sink.begins == 0);
+  b.signature = sign("ghostwave-other ", 70000);   // signed for another board
+  v = send(b);
+  CHECK(v.size() == 1 && v[0].error == ErrorCode::BadArgument && sink.begins == 0);
+  b.signature = sign("ghostwave-test ", 70001);   // signed for another size
+  v = send(b);
+  CHECK(v.size() == 1 && v[0].error == ErrorCode::BadArgument && sink.begins == 0);
+  b.signature = sign("ghostwave-test ", 70000);
+  b.signature[10] ^= 1;
+  v = send(b);
+  CHECK(v.size() == 1 && v[0].error == ErrorCode::BadArgument && sink.begins == 0);
+  b.signature = sign("ghostwave-test ", 70000);
+  v = send(b);
+  CHECK(v.size() == 1 && v[0].kind == FromKind::UpdateStatus && v[0].updState == 1 && sink.begins == 1);
+}
+
 int main() {
+  testUpdate();
+  testUpdateSigned();
   testRestart();
   testPowerOff();
   testTelemetry();
