@@ -600,7 +600,7 @@ class MapToolButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final color = selected ? scheme.primary : scheme.onSurface;
+    final color = selected ? GwColors.accentText : scheme.onSurface;
     return Tooltip(
       message: tooltip,
       child: Semantics(

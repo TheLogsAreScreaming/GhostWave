@@ -769,7 +769,6 @@ class _WaypointNavigateScreenState extends ConsumerState<WaypointNavigateScreen>
     final units = ref.watch(unitsProvider);
     final w = mesh.waypoints.byKey[widget.waypointKey];
     final text = Theme.of(context).textTheme;
-    final scheme = Theme.of(context).colorScheme;
     if (w == null) {
       return Scaffold(
         appBar: AppBar(title: const Text('Navigate')),
@@ -819,7 +818,7 @@ class _WaypointNavigateScreenState extends ConsumerState<WaypointNavigateScreen>
                   children: [
                     Transform.rotate(
                       angle: bearing * 3.141592653589793 / 180,
-                      child: Icon(Icons.navigation, size: 120, color: scheme.primary),
+                      child: Icon(Icons.navigation, size: 120, color: GwColors.accentText),
                     ),
                     const SizedBox(height: GwSpace.md),
                     Text(formatDistance(distance, units), style: text.displaySmall, textAlign: TextAlign.center),

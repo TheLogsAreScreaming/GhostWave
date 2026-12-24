@@ -728,13 +728,13 @@ class _SarnegDecodeLineState extends ConsumerState<SarnegDecodeLine> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(_open ? Icons.lock_open : Icons.pin_outlined, size: 16, color: GwColors.accent),
+              Icon(_open ? Icons.lock_open : Icons.pin_outlined, size: 16, color: GwColors.accentText),
               const SizedBox(width: 6),
               Flexible(
                 child: Text(
                   label,
                   style: (widget.style ?? const TextStyle()).copyWith(
-                    color: GwColors.accent,
+                    color: GwColors.accentText,
                     fontFamily: _open && decoded != null ? GwText.mono.fontFamily : null,
                   ),
                 ),

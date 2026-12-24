@@ -268,7 +268,6 @@ class AlertTile extends ConsumerWidget {
       if (a.batteryPct != null) 'battery ${a.batteryPct}%',
     ];
     final text = Theme.of(context).textTheme;
-    final scheme = Theme.of(context).colorScheme;
     final live = !a.acked && !a.cancelled;
     return Card(
       shape: RoundedRectangleBorder(
@@ -311,7 +310,7 @@ class AlertTile extends ConsumerWidget {
               const SizedBox(height: GwSpace.sm),
               Text(
                 a.cancelVerified ? 'Ended by the sender' : 'Sender says resolved (not verified)',
-                style: TextStyle(fontWeight: FontWeight.w600, color: scheme.primary),
+                style: TextStyle(fontWeight: FontWeight.w600, color: GwColors.accentText),
               ),
             ],
             const SizedBox(height: GwSpace.sm),

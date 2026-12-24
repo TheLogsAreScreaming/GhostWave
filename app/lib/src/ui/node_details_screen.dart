@@ -380,7 +380,7 @@ class _Bearing extends StatelessWidget {
           children: [
             Transform.rotate(
               angle: bearing * math.pi / 180,
-              child: Icon(Icons.navigation, size: 20, color: GwColors.accent),
+              child: Icon(Icons.navigation, size: 20, color: GwColors.accentText),
             ),
             const SizedBox(width: GwSpace.md),
             Expanded(
@@ -539,7 +539,7 @@ class SignalGraphPainter extends CustomPainter {
       canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
     }
     final line = Paint()
-      ..color = GwColors.accent.withValues(alpha: 0.6)
+      ..color = GwColors.accentText.withValues(alpha: 0.6)
       ..strokeWidth = 2
       ..style = PaintingStyle.stroke;
     final path = Path()..moveTo(at(readings.first).dx, at(readings.first).dy);
@@ -548,7 +548,7 @@ class SignalGraphPainter extends CustomPainter {
       path.lineTo(p.dx, p.dy);
     }
     canvas.drawPath(path, line);
-    final dot = Paint()..color = GwColors.accent;
+    final dot = Paint()..color = GwColors.accentText;
     for (final r in readings) {
       final p = at(r);
       switch (r.source) {

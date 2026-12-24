@@ -102,7 +102,12 @@ class GwPalette {
     required this.alertContainer,
     required this.onAlertContainer,
     required this.gradient,
-  });
+    Color? accentText,
+    Color? highlight,
+    Color? onHighlight,
+  }) : accentText = accentText ?? accent,
+       highlight = highlight ?? accent,
+       onHighlight = onHighlight ?? onAccent;
 
   /// Short name, for tests and logs.
   final String name;
@@ -112,6 +117,17 @@ class GwPalette {
 
   /// Text and icons on [accent].
   final Color onAccent;
+
+  /// The accent for text, links and small icons on the page: [accent] unless
+  /// that is too dark to read there.
+  final Color accentText;
+
+  /// Marks the selected tab and unread counts: [accent] unless the palette
+  /// has its own.
+  final Color highlight;
+
+  /// Text and icons on [highlight].
+  final Color onHighlight;
 
   /// Container tinted with the accent.
   final Color accentContainer;
@@ -224,39 +240,45 @@ class GwPalette {
     Season.autumn => autumn,
   };
 
-  /// The GhostWave brand look (brand guide colours).
+  /// The GhostWave look: six plain colours, each with one job. Blue is the
+  /// brand and the main action, yellow marks where you are and what waits for
+  /// you, green is good news, purple is the second colour, red is SOS and
+  /// alerts only, and the page is black.
   static const stock = GwPalette(
     name: 'stock',
-    accent: Color(0xFF55F1D8), // Spectral Cyan
-    onAccent: Color(0xFF090D19),
-    accentContainer: Color(0xFF003A40),
-    onAccentContainer: Color(0xFFA6F6FB),
-    secondary: Color(0xFF872BFF), // Phantom Violet
-    onSecondary: Color(0xFFF2F7FF),
-    secondaryContainer: Color(0xFF2D1563),
-    onSecondaryContainer: Color(0xFFE6D8FF),
-    tertiary: Color(0xFFBF9BFF),
-    onTertiary: Color(0xFF090D19),
-    tertiaryContainer: Color(0xFF3A2470),
-    onTertiaryContainer: Color(0xFFEBDFFF),
-    background: Color(0xFF090D19), // Ghost Black
-    text: Color(0xFFF2F7FF), // Mist White
-    surfaceLowest: Color(0xFF04070F),
-    surfaceLow: Color(0xFF0B101D),
-    surface1: Color(0xFF11192B),
-    surface2: Color(0xFF182440),
-    surface3: Color(0xFF233359),
-    mutedText: Color(0xFFA9B4CC),
-    outline: Color(0xFF5E6A85),
-    outlineVariant: Color(0xFF34446A),
-    inverseAccent: Color(0xFF00696F),
-    success: Color(0xFF3DDC84),
-    alert: Color(0xFFC62828),
+    accent: Color(0xFF0066CC), // Signal Blue
+    onAccent: Color(0xFFFFFFFF),
+    accentText: Color(0xFF66AFFF),
+    accentContainer: Color(0xFF002B57),
+    onAccentContainer: Color(0xFFCFE4FF),
+    highlight: Color(0xFFFFC107), // Beacon Yellow
+    onHighlight: Color(0xFF2B2000),
+    secondary: Color(0xFF6F42C1), // Relay Purple
+    onSecondary: Color(0xFFFFFFFF),
+    secondaryContainer: Color(0xFF2A1757),
+    onSecondaryContainer: Color(0xFFE5DAFF),
+    tertiary: Color(0xFFFFC107),
+    onTertiary: Color(0xFF2B2000),
+    tertiaryContainer: Color(0xFF4A3800),
+    onTertiaryContainer: Color(0xFFFFE8A3),
+    background: Color(0xFF000000),
+    text: Color(0xFFF5F5F5),
+    surfaceLowest: Color(0xFF000000),
+    surfaceLow: Color(0xFF0A0A0A),
+    surface1: Color(0xFF141414),
+    surface2: Color(0xFF1E1E1E),
+    surface3: Color(0xFF2A2A2A),
+    mutedText: Color(0xFFB0B0B0),
+    outline: Color(0xFF6E6E6E),
+    outlineVariant: Color(0xFF3A3A3A),
+    inverseAccent: Color(0xFF0052A3),
+    success: Color(0xFF28A745), // Delivered Green
+    alert: Color(0xFFDC143C), // SOS Red
     onAlert: Color(0xFFFFFFFF),
-    errorText: Color(0xFFFF8A80),
-    alertContainer: Color(0xFF4A0D12),
-    onAlertContainer: Color(0xFFFFDAD6),
-    gradient: [Color(0xFF0E2E3A), Color(0xFF090D19), Color(0xFF2A1458)],
+    errorText: Color(0xFFFF8A9B),
+    alertContainer: Color(0xFF4A0714),
+    onAlertContainer: Color(0xFFFFD9DE),
+    gradient: [Color(0xFF002447), Color(0xFF000000), Color(0xFF24143F)],
   );
 
   /// Winter: ice blue and periwinkle on deep navy.

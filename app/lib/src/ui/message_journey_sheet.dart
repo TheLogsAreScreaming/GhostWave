@@ -74,7 +74,7 @@ class _Step extends StatelessWidget {
     // icon, word and tint together: never colour alone
     final (IconData icon, Color color, String word) = switch (line.mark) {
       JourneyMark.done => (Icons.check_circle_outline, GwColors.mutedText, 'Done'),
-      JourneyMark.waiting => (Icons.hourglass_top, GwColors.accent, 'Now'),
+      JourneyMark.waiting => (Icons.hourglass_top, GwColors.accentText, 'Now'),
       JourneyMark.arrived => (Icons.done_all, GwColors.success, 'Arrived'),
       JourneyMark.problem => (Icons.error_outline, scheme.error, 'Stopped'),
     };

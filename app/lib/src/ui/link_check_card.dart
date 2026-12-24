@@ -170,7 +170,7 @@ class LinkCheckCard extends ConsumerWidget {
                         PathMapColors(
                           background: theme.colorScheme.surfaceContainerHighest,
                           grid: theme.colorScheme.outlineVariant,
-                          line: theme.colorScheme.primary,
+                          line: GwColors.accentText,
                           node: theme.colorScheme.onSurface,
                           text: theme.colorScheme.onSurface,
                         ),

@@ -240,7 +240,7 @@ class _Metric extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(icon, size: 20, color: alert ? color : GwColors.accent),
+              Icon(icon, size: 20, color: alert ? color : GwColors.accentText),
               const SizedBox(height: GwSpace.sm),
               Text(
                 value,

@@ -219,7 +219,7 @@ class LocalMeshAlerts implements MeshAlerts {
     importance: Importance.max,
     priority: Priority.max,
     category: AndroidNotificationCategory.alarm,
-    color: Color(0xFFC62828),
+    color: Color(0xFFDC143C),
   );
 
   /// Initializes the plugin. Does not ask for permission yet.
