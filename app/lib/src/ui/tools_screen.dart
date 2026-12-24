@@ -84,7 +84,7 @@ class ToolsScreen extends ConsumerWidget {
                   children: [
                     for (final (icon, title, detail, open) in tools)
                       ListTile(
-                        leading: Icon(icon, color: GwColors.accent),
+                        leading: Icon(icon, color: GwColors.accentText),
                         title: Text(title),
                         subtitle: Text(detail),
                         trailing: const Icon(Icons.chevron_right),

@@ -318,7 +318,7 @@ class SignalPanel extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(icon, color: theme.colorScheme.primary),
+            Icon(icon, color: GwColors.accentText),
             const SizedBox(height: GwSpace.md),
             Semantics(header: true, child: Text(title, style: theme.textTheme.headlineSmall)),
             const SizedBox(height: GwSpace.xs),

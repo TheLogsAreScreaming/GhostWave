@@ -103,6 +103,10 @@ void main() {
         expect(contrast(p.errorText, p.background), greaterThanOrEqualTo(4.5), reason: 'error text');
         expect(contrast(p.onAlertContainer, p.alertContainer), greaterThanOrEqualTo(4.5), reason: 'warning box');
         expect(contrast(p.accent, p.background), greaterThanOrEqualTo(3.0), reason: 'accent icons');
+        expect(contrast(p.accentText, p.background), greaterThanOrEqualTo(4.5), reason: 'accent text');
+        expect(contrast(p.accentText, p.surface2), greaterThanOrEqualTo(4.5), reason: 'accent text on cards');
+        expect(contrast(p.onHighlight, p.highlight), greaterThanOrEqualTo(4.5), reason: 'unread counts');
+        expect(contrast(p.highlight, p.surface1), greaterThanOrEqualTo(3.0), reason: 'selected tab');
         expect(contrast(p.success, p.background), greaterThanOrEqualTo(3.0), reason: 'success icons');
         expect(p.gradient, hasLength(3));
       });

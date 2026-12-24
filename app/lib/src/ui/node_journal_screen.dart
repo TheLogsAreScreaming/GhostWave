@@ -247,13 +247,15 @@ class _JournalTile extends StatelessWidget {
                 Icon(
                   readings.isEmpty ? Icons.hourglass_empty : Icons.insights_outlined,
                   size: 14,
-                  color: readings.isEmpty ? GwColors.mutedText : GwColors.accent,
+                  color: readings.isEmpty ? GwColors.mutedText : GwColors.accentText,
                 ),
                 const SizedBox(width: GwSpace.xs),
                 Flexible(
                   child: Text(
                     _headline(readings),
-                    style: text.labelMedium?.copyWith(color: readings.isEmpty ? GwColors.mutedText : GwColors.accent),
+                    style: text.labelMedium?.copyWith(
+                      color: readings.isEmpty ? GwColors.mutedText : GwColors.accentText,
+                    ),
                   ),
                 ),
               ],
@@ -561,7 +563,7 @@ class _ReadingCard extends StatelessWidget {
                 Semantics(header: true, child: Text(r.trait.label, style: theme.textTheme.titleMedium)),
                 Text(
                   '${r.strength} · ${r.percent}%',
-                  style: theme.textTheme.labelLarge?.copyWith(color: GwColors.accent),
+                  style: theme.textTheme.labelLarge?.copyWith(color: GwColors.accentText),
                 ),
               ],
             ),
@@ -575,7 +577,7 @@ class _ReadingCard extends StatelessWidget {
                 child: LinearProgressIndicator(
                   value: r.confidence,
                   minHeight: 6,
-                  color: GwColors.accent,
+                  color: GwColors.accentText,
                   backgroundColor: GwColors.surface3,
                 ),
               ),

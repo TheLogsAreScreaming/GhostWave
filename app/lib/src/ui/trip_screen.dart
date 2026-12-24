@@ -55,7 +55,7 @@ class TripCard extends ConsumerWidget {
       child: ListTile(
         leading: Icon(
           overdue.isEmpty ? Icons.hiking : Icons.warning_amber_rounded,
-          color: overdue.isEmpty ? GwColors.accent : scheme.error,
+          color: overdue.isEmpty ? GwColors.accentText : scheme.error,
           size: 32,
         ),
         title: Text(

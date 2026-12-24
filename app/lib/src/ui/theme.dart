@@ -1,8 +1,8 @@
 /// GhostWave look: brand colour tokens, the dark theme, and the type scale.
 ///
-/// Every colour the app paints comes from here. Brand colours are from the
-/// GhostWave brand guide; SOS and alerts deliberately use a plain high-contrast
-/// red instead, so an emergency never looks like decoration.
+/// Every colour the app paints comes from here. Each brand colour has one
+/// job (see [GwPalette.stock]); red is kept for SOS and alerts, so an
+/// emergency never looks like decoration.
 library;
 
 import 'package:flutter/material.dart';
@@ -32,16 +32,22 @@ abstract final class GwColors {
     _glass = glass;
   }
 
-  /// Main accent (Spectral Cyan in the stock theme).
+  /// Main accent (Signal Blue in the stock theme).
   static Color get accent => _p.accent;
 
-  /// Second colour (Phantom Violet in the stock theme).
+  /// Second colour (Relay Purple in the stock theme).
   static Color get secondary => _p.secondary;
 
-  /// Page background (Ghost Black in the stock theme).
+  /// The accent for text, links and small icons on the page.
+  static Color get accentText => _p.accentText;
+
+  /// The selected tab and unread counts.
+  static Color get highlight => _p.highlight;
+
+  /// Page background (black in the stock theme).
   static Color get background => _p.background;
 
-  /// Body text (Mist White in the stock theme).
+  /// Body text (near white in the stock theme).
   static Color get text => _p.text;
 
   /// Cards and sheets.
@@ -274,7 +280,7 @@ ThemeData buildGhostWaveTheme([GwPalette p = GwPalette.stock, bool glass = false
     ),
     navigationBarTheme: NavigationBarThemeData(
       backgroundColor: bar,
-      indicatorColor: p.accent.withValues(alpha: 0.23),
+      indicatorColor: p.highlight.withValues(alpha: 0.23),
       surfaceTintColor: Colors.transparent,
       height: 76,
       indicatorShape: rounded,
@@ -285,13 +291,13 @@ ThemeData buildGhostWaveTheme([GwPalette p = GwPalette.stock, bool glass = false
         ),
       ),
       iconTheme: WidgetStateProperty.resolveWith(
-        (s) => IconThemeData(color: s.contains(WidgetState.selected) ? p.accent : p.mutedText),
+        (s) => IconThemeData(color: s.contains(WidgetState.selected) ? p.highlight : p.mutedText),
       ),
     ),
     navigationRailTheme: NavigationRailThemeData(
       backgroundColor: bar,
-      indicatorColor: p.accent.withValues(alpha: 0.16),
-      selectedIconTheme: IconThemeData(color: p.accent),
+      indicatorColor: p.highlight.withValues(alpha: 0.16),
+      selectedIconTheme: IconThemeData(color: p.highlight),
       unselectedIconTheme: IconThemeData(color: p.mutedText),
       selectedLabelTextStyle: text.labelLarge?.copyWith(color: p.text, fontWeight: FontWeight.w700),
       unselectedLabelTextStyle: text.labelLarge?.copyWith(color: p.mutedText),
@@ -334,10 +340,16 @@ ThemeData buildGhostWaveTheme([GwPalette p = GwPalette.stock, bool glass = false
         shape: pill,
         side: BorderSide(color: p.outline),
         textStyle: text.labelLarge,
+        foregroundColor: p.accentText,
       ),
     ),
     textButtonTheme: TextButtonThemeData(
-      style: TextButton.styleFrom(minimumSize: const Size(48, 44), shape: pill, textStyle: text.labelLarge),
+      style: TextButton.styleFrom(
+        minimumSize: const Size(48, 44),
+        shape: pill,
+        textStyle: text.labelLarge,
+        foregroundColor: p.accentText,
+      ),
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
@@ -360,7 +372,7 @@ ThemeData buildGhostWaveTheme([GwPalette p = GwPalette.stock, bool glass = false
       shape: pill,
       labelStyle: text.labelLarge?.copyWith(color: p.text),
     ),
-    badgeTheme: BadgeThemeData(backgroundColor: p.accent, textColor: p.onAccent),
+    badgeTheme: BadgeThemeData(backgroundColor: p.highlight, textColor: p.onHighlight),
     cardTheme: CardThemeData(
       color: card,
       surfaceTintColor: Colors.transparent,

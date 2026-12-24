@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../app/firmware_updater.dart';
 import '../app/providers.dart';
 import '../data/firmware_update.dart';
+import 'theme.dart';
 import 'widgets.dart';
 
 /// Updates the connected radio's firmware over the link it is already on
@@ -68,7 +69,7 @@ class _FirmwareUpdateScreenState extends ConsumerState<FirmwareUpdateScreen> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          ExcludeSemantics(child: Icon(icon, color: color ?? theme.colorScheme.primary)),
+          ExcludeSemantics(child: Icon(icon, color: color ?? GwColors.accentText)),
           const SizedBox(width: 12),
           Expanded(
             child: Semantics(header: true, liveRegion: true, child: Text(title, style: theme.textTheme.titleLarge)),

@@ -439,7 +439,7 @@ class _ContactTile extends ConsumerWidget {
     final (IconData trustIcon, String trust, Color trustColor) = c.keyChanged
         ? (Icons.warning_amber, 'This node announced a different key', scheme.error)
         : c.pinned
-        ? (Icons.verified, 'Key pinned from a contact card', GwColors.accent)
+        ? (Icons.verified, 'Key pinned from a contact card', GwColors.accentText)
         : (Icons.wifi_tethering, 'Key learned over the air (not checked against a QR code)', GwColors.mutedText);
     final twoPane = ChatPaneScope.isTwoPane(context);
     void open() {
@@ -456,7 +456,7 @@ class _ContactTile extends ConsumerWidget {
       color: selected ? GwColors.surface3 : GwColors.card,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: selected ? scheme.primary : scheme.outlineVariant),
+        side: BorderSide(color: selected ? GwColors.accentText : scheme.outlineVariant),
       ),
       clipBehavior: Clip.antiAlias,
       child: ListTile(
@@ -605,7 +605,7 @@ class NodeMetrics extends ConsumerWidget {
       if (c != null && c.keyChanged)
         (Icons.warning_amber, 'key changed', scheme.error)
       else if (c != null && c.pinned)
-        (Icons.verified, 'verified by QR', GwColors.accent)
+        (Icons.verified, 'verified by QR', GwColors.accentText)
       else if (c != null)
         (Icons.wifi_tethering, 'key learned over the air', null)
       else if (!keyKnown)
@@ -659,7 +659,7 @@ class _Avatar extends ConsumerWidget {
     final tint = hue != null
         ? NodeMarkSpec.forNode(id).withHue(hue).color
         : id.isEven
-        ? GwColors.accent
+        ? GwColors.accentText
         : GwColors.tertiary;
     return ExcludeSemantics(
       child: CircleAvatar(

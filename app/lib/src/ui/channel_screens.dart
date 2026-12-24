@@ -600,7 +600,7 @@ class _ChannelChatScreenState extends ConsumerState<ChannelChatScreen> with Thre
                         ),
                         focusedBorder: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(GwRadius.lg),
-                          borderSide: BorderSide(color: GwColors.accent, width: 1.5),
+                          borderSide: BorderSide(color: GwColors.accentText, width: 1.5),
                         ),
                         counterText: parts > 1 ? '$bytes bytes · sent as $parts parts' : '$bytes / $max bytes',
                         counterStyle: TextStyle(color: over ? scheme.error : null),
